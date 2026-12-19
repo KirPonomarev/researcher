@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f8f4">
+  <meta name="description" content="Ресерчер помогает искать по документам, сверять источники и собирать исследовательские досье.">
+  <title>Ресерчер · Рабочее пространство</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./src/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#view-root">Перейти к содержанию</a>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="#search" aria-label="Ресерчер, поиск">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span>Ресерчер</span>
+      </a>
+      <nav class="navigation" aria-label="Разделы «Ресерчера»">
+        <span class="nav-caption" aria-hidden="true">Рабочее пространство</span>
+        <button type="button" class="nav-button" data-view="search" aria-current="page"><span class="nav-icon icon-search" aria-hidden="true"></span>Поиск</button>
+        <button type="button" class="nav-button" data-view="sources"><span class="nav-icon icon-source" aria-hidden="true"></span>Источники</button>
+        <button type="button" class="nav-button" data-view="entities"><span class="nav-icon icon-entities" aria-hidden="true"></span>Сущности</button>
+        <button type="button" class="nav-button" data-view="relations"><span class="nav-icon icon-relations" aria-hidden="true"></span>Связи</button>
+        <button type="button" class="nav-button" data-view="timeline"><span class="nav-icon icon-timeline" aria-hidden="true"></span>Хронология</button>
+        <button type="button" class="nav-button" data-view="dossier"><span class="nav-icon icon-dossier" aria-hidden="true"></span><span class="nav-label">Досье</span></button>
+      </nav>
+      <div class="sidebar-foot">
+        <span class="workspace-label">Демонстрационное дело</span>
+        <span class="workspace-name">Северный терминал</span>
+      </div>
+    </aside>
+    <header class="app-header">
+      <div class="header-status" id="app-status" role="status">Загружаем базу…</div>
+      <div class="header-actions">
+        <button class="button button-quiet" type="button" data-action="guide">Как пользоваться</button>
+        <button class="button button-primary" type="button" data-action="import"><span class="plus-icon" aria-hidden="true">+</span> Добавить источник</button>
+      </div>
+    </header>
+    <main class="app-main" id="view-root" tabindex="-1">
+      <div class="initial-loading"><p>Загружаем рабочее пространство…</p></div>
+      <noscript><p>Для поиска и работы с документами включите JavaScript в браузере.</p></noscript>
+    </main>
+  </div>
+  <dialog id="dialog" class="dialog" aria-labelledby="dialog-title">
+    <button class="dialog-close button button-quiet" type="button" data-action="close-dialog" aria-label="Закрыть окно">×</button>
+    <div id="dialog-body"></div>
+  </dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
