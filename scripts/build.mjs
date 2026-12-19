@@ -19,8 +19,9 @@ await rm(out, { recursive: true, force: true });
 await Promise.all(['sqlite', 'ocr/core', 'ocr/lang'].map(directory =>
   mkdir(join(out, 'vendor', directory), { recursive: true })));
 await Promise.all([
-  ...['index.html', 'styles.css', 'src', 'data'].map(name =>
+  ...['index.html', 'styles.css', 'src'].map(name =>
     cp(join(root, name), join(out, name), { recursive: true })),
+  cp(join(root, 'data/demo.json'), join(out, 'data/demo.json')),
   ...sqliteFiles.map(name => cp(join(sqlite, name), join(out, 'vendor/sqlite', name))),
   cp(join(pdf, 'build/pdf.min.mjs'), join(out, 'vendor/pdf.mjs')),
   cp(join(pdf, 'build/pdf.worker.min.mjs'), join(out, 'vendor/pdf.worker.mjs')),

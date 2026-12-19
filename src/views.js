@@ -7,7 +7,12 @@ const dateFormat = new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'short
 
 export const esc = value => String(value ?? '').replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
-export const date = value => value ? dateFormat.format(new Date(value + 'T00:00:00Z')).replace(/ г\.$/, '') : '—';
+export const date = (value, precision) => {
+  if (!value) return '—';
+  if (precision === 'year') return value.slice(0, 4);
+  const parsed = new Date(value + 'T00:00:00Z');
+  return Number.isNaN(parsed.getTime()) ? value : dateFormat.format(parsed).replace(/ г\.$/, '');
+};
 const badge = (text, tone = '') => `<span class="tag ${tone}">${esc(text)}</span>`;
 const status = key => badge(statuses[key], 'tag-' + key);
 const option = (value, label, active) => `<option value="${esc(value)}"${active === value ? ' selected' : ''}>${esc(label)}</option>`;
@@ -60,7 +65,7 @@ function addCitation(id, page, state) {
 }
 
 function searchView(engine, state) {
-  const hits = engine.search(state);
+  const hits = state.localHits ?? engine.search(state);
   return `${title('Поиск по источникам', 'Ищите по корпусу документов, открывайте фрагменты и добавляйте основания в досье.', 'Исследовательская база')}
     <form class="search-form" id="search-form" role="search">
       <input class="search-input" type="search" name="query" aria-label="Поиск по документам" value="${esc(state.query)}" placeholder="Например, терминал" maxlength="256" required>
@@ -71,7 +76,7 @@ function searchView(engine, state) {
       <section class="results" aria-labelledby="results-title">
         <div class="section-bar"><h2 id="results-title">Найденные фрагменты</h2><span class="result-count">${number.format(hits.length)}${hits.length === 80 ? '+' : ''}</span></div>
         ${hits.map(hit => `<article class="result">
-          <div class="metadata">${badge(hit.kind)} <span>${esc(hit.publisher)}</span> <time datetime="${esc(hit.published)}">${date(hit.published)}</time></div>
+          <div class="metadata">${badge(hit.kind)} <span>${esc(hit.publisher)}</span> <time datetime="${esc(hit.published)}">${date(hit.published, hit.publicationPrecision)}</time></div>
           <h3 class="result-title">${sourceLink(hit.title, hit.id, hit.page)}</h3>
           <p class="result-excerpt">${highlight(hit.snippet)}</p>
           <div class="result-actions"><span class="source-locator">${esc(hit.label)} · версия ${hit.version}${hit.method === 'ocr' ? ' · OCR' : ''}</span>
@@ -88,7 +93,7 @@ function sourcesView(engine, state) {
     <div class="record-list">${items.map(item => `<article class="list-row">
       <div><h2 class="result-title">${sourceLink(item.title, item.id, 1)}</h2>
         <div class="metadata">${badge(item.kind)}<span>${esc(item.publisher)}</span></div></div>
-      <div class="record-info"><span>${date(item.published)} · ${item.pageCount} стр./фр.</span>
+      <div class="record-info"><span>${date(item.published, item.publicationPrecision)} · ${item.pageCount} стр./фр.</span>
         ${badge('Версия ' + item.version)}${item.local ? badge('Локальный') : ''}</div>
     </article>`).join('') || empty('Источники не найдены', 'Измените тип источника или дату.')}</div>`;
 }
@@ -179,7 +184,7 @@ function timelineView(engine, state) {
         <h3>${esc(event.title)}</h3><p>${esc(event.description)}</p>${evidenceList(event)}</section>`).join('')}</div>`, 'comparison')).join('')}
     <div class="section-bar"><h2>События</h2><span class="result-count">${events.length}</span></div>
     <ol class="timeline-list">${events.map(event => `<li class="timeline-item">
-      <time datetime="${esc(event.date)}">${date(event.date)}</time>
+      <time datetime="${esc(event.date)}">${date(event.date, event.datePrecision)}</time>
       <article class="panel"><div class="metadata">${status(event.status)}</div>
         <h3>${esc(event.title)}</h3><p>${esc(event.description)}</p>
         <details><summary>Основания · ${event.evidence.length}</summary>${evidenceList(event)}</details>
@@ -227,8 +232,9 @@ export function sourceDialog(engine, state, id, page) {
   return `<header class="source-modal-head">
     <p class="eyebrow">${esc(source.kind)} · ${esc(source.publisher)}</p>
     <h2 id="dialog-title">${esc(source.title)}</h2>
-    <div class="metadata">${badge('Версия ' + source.version)}<span>Опубликовано ${date(source.published)}</span><span>Поступило ${date(source.received)}</span></div>
+    <div class="metadata">${badge('Версия ' + source.version)}<span>Опубликовано ${date(source.published, source.publicationPrecision)}</span><span>Поступило ${date(source.received)}</span></div>
   </header>
+  ${source.coverage ? `<p class="metadata">${esc(source.coverage)}</p>` : ''}
   <div class="toolbar source-pager">
     <label class="field"><span class="field-label">Страница или фрагмент</span><select name="page" data-id="${esc(id)}">
       ${source.pages.map(item => option(String(item.page), item.label, String(page))).join('')}
@@ -239,7 +245,10 @@ export function sourceDialog(engine, state, id, page) {
   ${current.method === 'ocr' ? '<p class="metadata">Текст распознан автоматически. Сверьте цитату со сканом.</p>' : ''}
   <div class="source-text">${esc(current.text) || 'На этой странице нет извлекаемого текста.'}</div>
   <div class="toolbar source-footer">${addCitation(id, page, state)}
-    ${action(source.local ? 'Скачать оригинал' : 'Скачать документ', 'original', { id })}
+    ${source.artifact && source.digest
+      ? `<a class="button button-secondary" href="/api/original/${esc(source.digest)}${current.artifactPage ? '#page=' + current.artifactPage : ''}" target="_blank" rel="noopener">Оригинал в архиве</a>`
+      : action(source.local ? 'Скачать оригинал' : source.url ? 'Скачать выписку' : 'Скачать документ', 'original', { id })}
+    ${/^https:\/\//.test(current.url ?? source.url ?? '') ? `<a class="button button-quiet" href="${esc(current.url ?? source.url)}" target="_blank" rel="noopener noreferrer">Публикация</a>` : ''}
     ${source.local ? action('Загрузить новую версию', 'import', { id }, 'button-quiet') : ''}
   </div>
   <div class="source-versions"><h3>История версий</h3>${engine.versions(id).filter(version => !state.asOf || version.received <= state.asOf || version.id === id).map(version =>

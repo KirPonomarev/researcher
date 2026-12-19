@@ -6,6 +6,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "start": "npm run build && node scripts/serve.mjs",
+    "research": "npm run build && node scripts/serve.mjs --research",
     "test": "node --test"
   },
   "engines": {

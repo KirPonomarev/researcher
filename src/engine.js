@@ -4,12 +4,13 @@ const schema = `
     id TEXT PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL, publisher TEXT NOT NULL,
     published TEXT NOT NULL, received TEXT NOT NULL, version INTEGER NOT NULL,
     previousId TEXT REFERENCES sources(id) DEFERRABLE INITIALLY DEFERRED,
-    filename TEXT NOT NULL, digest TEXT UNIQUE, local INTEGER NOT NULL DEFAULT 0
+    filename TEXT NOT NULL, digest TEXT UNIQUE, local INTEGER NOT NULL DEFAULT 0,
+    url TEXT, coverage TEXT, artifact TEXT, publicationPrecision TEXT
   );
   CREATE TABLE pages (
     id INTEGER PRIMARY KEY, sourceId TEXT NOT NULL REFERENCES sources(id),
     page INTEGER NOT NULL, label TEXT NOT NULL, text TEXT NOT NULL,
-    method TEXT NOT NULL, UNIQUE (sourceId, page)
+    method TEXT NOT NULL, artifactPage INTEGER, url TEXT, UNIQUE (sourceId, page)
   );
   CREATE VIRTUAL TABLE search_index USING fts5(title, text, tokenize='unicode61');
   CREATE TABLE entities (
@@ -24,7 +25,7 @@ const schema = `
   CREATE TABLE events (
     id TEXT PRIMARY KEY, date TEXT NOT NULL, title TEXT NOT NULL,
     description TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('confirmed','reported','disputed')),
-    topic TEXT
+    topic TEXT, datePrecision TEXT
   );
   CREATE TABLE evidence (
     eventId TEXT NOT NULL REFERENCES events(id), sourceId TEXT NOT NULL, page INTEGER NOT NULL,
@@ -43,9 +44,10 @@ function searchExpression(input) {
 }
 
 export class ResearchIndex {
-  constructor(sqlite, corpus) {
-    this.db = new sqlite.oo1.DB();
+  constructor(sqlite, corpus, { db, initialize = true } = {}) {
+    this.db = db ?? new sqlite.oo1.DB();
     this.case = corpus.case;
+    if (!initialize) return;
     this.db.exec(schema);
     this.db.transaction(() => {
       for (const source of corpus.sources) this.insertSource(source);
@@ -60,8 +62,8 @@ export class ResearchIndex {
         ]);
       }
       for (const event of corpus.events) {
-        this.write('INSERT INTO events VALUES (?, ?, ?, ?, ?, ?)', [
-          event.id, event.date, event.title, event.description, event.status, event.topic ?? null
+        this.write('INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?)', [
+          event.id, event.date, event.title, event.description, event.status, event.topic ?? null, event.datePrecision ?? null
         ]);
         if (!event.evidence.length) throw new Error('Для события требуется источник.');
         for (const ref of event.evidence) {
@@ -78,13 +80,14 @@ export class ResearchIndex {
   }
 
   insertSource(source) {
-    this.write('INSERT INTO sources VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+    this.write('INSERT INTO sources VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
       source.id, source.title, source.kind, source.publisher, source.published, source.received,
-      source.version, source.previousId ?? null, source.filename, source.digest ?? null, Number(Boolean(source.local))
+      source.version, source.previousId ?? null, source.filename, source.digest ?? null, Number(Boolean(source.local)),
+      source.url ?? null, source.coverage ?? null, source.artifact ?? null, source.publicationPrecision ?? null
     ]);
     source.pages.forEach((page, i) => {
-      this.write('INSERT INTO pages(sourceId, page, label, text, method) VALUES (?, ?, ?, ?, ?)', [
-        source.id, i + 1, page.label, page.text, page.method ?? 'text'
+      this.write('INSERT INTO pages(sourceId, page, label, text, method, artifactPage, url) VALUES (?, ?, ?, ?, ?, ?, ?)', [
+        source.id, i + 1, page.label, page.text, page.method ?? 'text', page.artifactPage ?? null, page.url ?? null
       ]);
       this.write('INSERT INTO search_index(rowid, title, text) VALUES (last_insert_rowid(), ?, ?)', [
         source.title, page.text
@@ -128,7 +131,7 @@ export class ResearchIndex {
     if (!row) return null;
     return {
       ...row,
-      pages: this.db.selectObjects('SELECT page, label, text, method FROM pages WHERE sourceId = ? ORDER BY page', [id])
+      pages: this.db.selectObjects('SELECT page, label, text, method, artifactPage, url FROM pages WHERE sourceId = ? ORDER BY page', [id])
     };
   }
 
@@ -180,8 +183,8 @@ export class ResearchIndex {
     const source = this.source(id);
     const excerpt = source?.pages.find(item => item.page === page);
     if (!excerpt) return null;
-    const { title, publisher, published, received, version, digest } = source;
-    return { sourceId: id, title, publisher, published, received, version, digest, ...excerpt };
+    const { title, publisher, published, received, version, digest, url, coverage, artifact } = source;
+    return { sourceId: id, title, publisher, published, received, version, digest, coverage, artifact, ...excerpt, url: excerpt.url ?? url };
   }
 
   close() {

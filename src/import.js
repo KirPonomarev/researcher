@@ -85,7 +85,7 @@ async function needsOcr(page, text, ops) {
     operation === ops.paintInlineImageXObjectGroup || operation === ops.paintImageMaskXObject);
 }
 
-async function pdfPages(bytes, onProgress) {
+async function pdfPages(bytes, onProgress, { completed, onPage }) {
   const { getDocument, GlobalWorkerOptions, OPS } = await import('../vendor/pdf.mjs');
   GlobalWorkerOptions.workerSrc = new URL('../vendor/pdf.worker.mjs', import.meta.url).href;
   const task = getDocument({
@@ -102,6 +102,14 @@ async function pdfPages(bytes, onProgress) {
     if (pdf.numPages > 150) throw new Error('Импорт поддерживает PDF до 150 страниц.');
     let length = 0;
     for (let i = 1; i <= pdf.numPages; i++) {
+      const checkpoint = completed.get(i);
+      if (checkpoint) {
+        pages.push(checkpoint);
+        length += checkpoint.text.length;
+        scanned += Number(checkpoint.method === 'ocr');
+        if (length > maxText || scanned > maxOcrPages) throw new Error('Сохранённые страницы превышают лимит обработки.');
+        continue;
+      }
       const page = await pdf.getPage(i);
       try {
         const content = await page.getTextContent();
@@ -124,7 +132,9 @@ async function pdfPages(bytes, onProgress) {
         }
         length += text.length;
         if (length > maxText) throw new Error('В источнике слишком много текста.');
-        pages.push({ label: 'Страница ' + i, text, ...(method ? { method } : {}) });
+        const item = { label: 'Страница ' + i, text, ...(method ? { method } : {}) };
+        await onPage(i, item);
+        pages.push(item);
       } finally {
         page.cleanup();
       }
@@ -136,11 +146,12 @@ async function pdfPages(bytes, onProgress) {
   return pages;
 }
 
-export async function extractPages(fileInfo, onProgress = () => {}) {
+export async function extractPages(fileInfo, onProgress = () => {}, checkpoints = {}) {
+  const { completed = new Map(), onPage = async () => {} } = checkpoints;
   const { buffer, extension } = fileInfo;
   let pages;
   if (extension === 'pdf') {
-    pages = await pdfPages(buffer, onProgress);
+    pages = await pdfPages(buffer, onProgress, { completed, onPage });
   } else {
     let text;
     try {
@@ -150,6 +161,9 @@ export async function extractPages(fileInfo, onProgress = () => {}) {
     }
     if (text.length > maxText) throw new Error('В источнике слишком много текста.');
     pages = textPages(text);
+    for (const [i, page] of pages.entries()) {
+      if (!completed.has(i + 1)) await onPage(i + 1, page);
+    }
   }
   if (!pages.some(page => page.text.trim())) {
     throw new Error('В документе не удалось найти или распознать текст.');
