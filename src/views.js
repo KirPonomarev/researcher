@@ -1,4 +1,7 @@
+import { esc } from './html.js';
 import { apiURL } from './local-client.js';
+import { collection } from './collection.js';
+import { icon } from './workbench.js';
 
 const statuses = {
   confirmed: 'Подтверждено',
@@ -7,8 +10,7 @@ const statuses = {
 };
 const dateFormat = new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 
-export const esc = value => String(value ?? '').replace(/[&<>"']/g, char =>
-  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+export { esc };
 export const date = (value, precision) => {
   if (!value) return '—';
   if (precision === 'year') return value.slice(0, 4);
@@ -27,7 +29,10 @@ const title = (heading, description, eyebrow = '') =>
   `<header class="page-intro">${eyebrow ? `<p class="eyebrow">${esc(eyebrow)}</p>` : ''}
     <h1 class="page-title">${esc(heading)}</h1><p class="page-description">${esc(description)}</p></header>`;
 const highlight = value => esc(value).replaceAll('\x01', '<mark>').replaceAll('\x02', '</mark>');
-const number = new Intl.NumberFormat('ru');
+function monogram(label) {
+  const first = label.match(/[\p{L}\p{N}]/u)?.[0] ?? '·';
+  return `<div class="company-line"><span class="monogram" aria-hidden="true">${esc(first.toLocaleUpperCase())}</span>${esc(label)}</div>`;
+}
 
 function snapshot(state, engine) {
   return `<label class="field snapshot-field"><span class="field-label">Известно к дате</span>
@@ -43,22 +48,20 @@ function kindFilter(engine, state) {
   </select></label>`;
 }
 
-function researchRail(engine, state) {
-  const draftSize = state.draft.length;
-  const sourceCount = engine.sources({ asOf: state.asOf }).length;
-  const entityCount = engine.entities().length;
-  return `<aside class="inspector stack" aria-label="Материалы расследования">
-    ${panel(`<div class="panel-head"><span class="eyebrow">Материалы дела</span></div>
-      <h2 class="panel-title">${esc(engine.case.title)}</h2>
-      <p>${esc(state.asOf ? 'Материалы дела, доступные к выбранной дате.' : engine.case.description)}</p>
-      <dl class="case-stats"><div><dt>Источники</dt><dd>${sourceCount}</dd></div>
-        <div><dt>Сущности</dt><dd>${entityCount}</dd></div>
-        <div><dt>События</dt><dd>${engine.events(state.asOf).length}</dd></div></dl>
-      ${action('Открыть хронологию', 'navigate', { view: 'timeline' }, 'button-secondary')}`, 'case-panel')}
-    ${panel(`<h2 class="panel-title">Рабочее досье</h2>
-      <p>${draftSize ? 'Добавлено фрагментов · ' + draftSize : 'Добавляйте найденные фрагменты, чтобы собрать справку с цитатами.'}</p>
-      ${action('Открыть досье', 'navigate', { view: 'dossier' }, 'button-quiet')}`)}
-  </aside>`;
+function caseSummary(engine, state) {
+  return `<details class="lab-fold">
+    <summary>Материалы дела · ${esc(engine.case.title)}</summary>
+    <p>${esc(state.asOf ? 'Материалы, доступные к выбранной дате.' : engine.case.description)}</p>
+    <dl class="case-stats">
+      <div><dt>Источники</dt><dd>${engine.sources({ asOf: state.asOf }).length}</dd></div>
+      <div><dt>Сущности</dt><dd>${engine.entities().length}</dd></div>
+      <div><dt>События</dt><dd>${engine.events(state.asOf).length}</dd></div>
+    </dl>
+    <div class="toolbar">
+      ${action('Хронология', 'navigate', { view: 'timeline' })}
+      ${action((state.localResearch ? 'Черновик' : 'Досье') + ' · ' + state.draft.length, 'navigate', { view: 'dossier' })}
+    </div>
+  </details>`;
 }
 
 function addCitation(id, page, state) {
@@ -68,38 +71,98 @@ function addCitation(id, page, state) {
   return action(label, added ? 'remove' : 'add', { id, page }, 'button-quiet citation-action');
 }
 
+function sourceMetadata(source) {
+  return `<div class="metadata">
+    ${badge(source.kind)}${badge('Версия ' + source.version)}${source.local ? badge('Локальный') : ''}
+    <span>Опубликовано ${esc(date(source.published, source.publicationPrecision))}</span>
+    <span>Поступило ${esc(date(source.received))}</span>
+  </div>`;
+}
+
+function sourceActions(source, current) {
+  const { id, digest } = source;
+  const url = current.url ?? source.url ?? '';
+  let artifactURL;
+  if (source.artifact && digest) {
+    artifactURL = apiURL('original/' + digest);
+    if (current.artifactPage) artifactURL.hash = 'page=' + current.artifactPage;
+  }
+  return `${artifactURL
+    ? `<a class="button" href="${esc(artifactURL.href)}" target="_blank" rel="noopener">Оригинал в архиве</a>`
+    : action(source.local ? 'Скачать оригинал' : source.url ? 'Скачать выписку' : 'Скачать документ', 'original', { id })}
+    ${/^https:\/\//.test(url) ? `<a class="button button-quiet" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Публикация ↗</a>` : ''}
+    ${source.local ? action('Загрузить новую версию', 'import', { id }, 'button-quiet') : ''}`;
+}
+
+function versionHistory(engine, state, id) {
+  const versions = engine.versions(id).filter(v => !state.asOf || v.received <= state.asOf || v.id === id);
+  if (versions.length < 2) return '';
+  return `<div class="source-versions"><h3>История версий</h3>${versions.map(version =>
+    version.id === id ? badge('Версия ' + version.version + ' · открыта')
+      : sourceLink('Версия ' + version.version + ' · ' + date(version.received), version.id, 1)
+  ).join(' ')}</div>`;
+}
+
+function sourceReader(engine, state, { id, page = 1, snippet }) {
+  const source = engine.source(id);
+  const current = source?.pages.find(item => item.page === page);
+  if (!current) return empty('Фрагмент недоступен', 'Обновите список источников.');
+  const location = esc(current.label) + (current.method === 'ocr' ? ' · OCR' : '');
+  const pages = source.pages.filter(item => item.page !== page);
+  return `${monogram(source.publisher)}
+    <h1>${esc(source.title)}</h1>
+    ${sourceMetadata(source)}
+    <div class="toolbar">
+      ${action('Открыть источник', 'open-source', { id, page })}
+      ${addCitation(id, page, state)}
+    </div>
+    ${snippet ? `<section class="next-step"><h2>${location}</h2><p>${highlight(snippet)}</p></section>` :
+      `<h2>${location}</h2><p class="lead">${esc(current.text).replaceAll('\n', '<br>') || 'На этой странице нет извлекаемого текста.'}</p>`}
+    ${current.method === 'ocr' ? '<p class="metadata">Текст распознан автоматически. Сверьте цитату со сканом.</p>' : ''}
+    ${source.coverage ? `<section${snippet ? '' : ' class="next-step"'}><h2>Что есть в архиве</h2><p>${esc(source.coverage)}</p></section>` : ''}
+    <div class="toolbar">${sourceActions(source, current)}</div>
+    ${pages.length ? `<details class="lab-fold"><summary>Другие фрагменты · ${pages.length}</summary>
+      <ul class="evidence-list">${pages.map(item => `<li>${sourceLink(item.label, id, item.page)}</li>`).join('')}</ul></details>` : ''}
+    ${versionHistory(engine, state, id)}
+    ${snippet ? caseSummary(engine, state) : ''}`;
+}
+
 function searchView(engine, state) {
   const hits = state.localHits ?? engine.search(state);
-  return `${title('Поиск по источникам', 'Ищите по корпусу документов, открывайте фрагменты и добавляйте основания в досье.', 'Исследовательская база')}
-    <form class="search-form" id="search-form" role="search">
-      <input class="search-input" type="search" name="query" aria-label="Поиск по документам" value="${esc(state.query)}" placeholder="Например, терминал" maxlength="256" required>
-      <button class="button button-primary" type="submit">Найти</button>
-    </form>
-    <div class="filters search-filters">${kindFilter(engine, state)}${snapshot(state, engine)}</div>
-    <div class="workspace-grid">
-      <section class="results" aria-labelledby="results-title">
-        <div class="section-bar"><h2 id="results-title">Найденные фрагменты</h2><span class="result-count">${number.format(hits.length)}${hits.length === 80 ? '+' : ''}</span></div>
-        ${hits.map(hit => `<article class="result">
-          <div class="metadata">${badge(hit.kind)} <span>${esc(hit.publisher)}</span> <time datetime="${esc(hit.published)}">${date(hit.published, hit.publicationPrecision)}</time></div>
-          <h3 class="result-title">${sourceLink(hit.title, hit.id, hit.page)}</h3>
-          <p class="result-excerpt">${highlight(hit.snippet)}</p>
-          <div class="result-actions"><span class="source-locator">${esc(hit.label)} · версия ${hit.version}${hit.method === 'ocr' ? ' · OCR' : ''}</span>
-            ${addCitation(hit.id, hit.page, state)}</div>
-        </article>`).join('') || empty('Совпадений нет', 'Попробуйте другой запрос, тип источника или дату.')}</section>
-      ${researchRail(engine, state)}
-    </div>`;
+  return collection({
+    key: 'search', title: 'Поиск по тексту',
+    search: `<form class="search-form" id="search-form" role="search">
+      <label>${icon('search')}<input class="search-input" type="search" name="query" aria-label="Поиск по документам"
+        value="${esc(state.query)}" placeholder="Слово или фраза" maxlength="256" required></label>
+      <button class="button" type="submit">Найти</button>
+    </form>`,
+    filtered: Boolean(state.kind || state.asOf), filters: kindFilter(engine, state) + snapshot(state, engine),
+    rows: hits.map(hit => ({
+      id: JSON.stringify([hit.id, hit.page]), mark: 'source:' + hit.id, title: hit.title,
+      subtitle: hit.snippet.replaceAll('\x01', '').replaceAll('\x02', ''),
+      meta: hit.label, leftover: hit.published.slice(0, 4), data: hit
+    })),
+    render: row => sourceReader(engine, state, row.data),
+    empty: state.query.trim()
+      ? empty('Совпадений нет', 'Попробуйте другой запрос, тип источника или дату.')
+      : empty('Поиск по документам', 'Введите слово или заключите точную фразу в кавычки.')
+  });
 }
 
 function sourcesView(engine, state) {
-  const items = engine.sources(state);
-  return `${title('Источники', 'Архив документов с датой публикации, поступления и версиями.')}
-    <div class="filters">${kindFilter(engine, state)}${snapshot(state, engine)}</div>
-    <div class="record-list">${items.map(item => `<article class="list-row">
-      <div><h2 class="result-title">${sourceLink(item.title, item.id, 1)}</h2>
-        <div class="metadata">${badge(item.kind)}<span>${esc(item.publisher)}</span></div></div>
-      <div class="record-info"><span>${date(item.published, item.publicationPrecision)} · ${item.pageCount} стр./фр.</span>
-        ${badge('Версия ' + item.version)}${item.local ? badge('Локальный') : ''}</div>
-    </article>`).join('') || empty('Источники не найдены', 'Измените тип источника или дату.')}</div>`;
+  return collection({
+    key: 'sources', title: 'Источники',
+    filtered: Boolean(state.kind || state.asOf), filters: kindFilter(engine, state) + snapshot(state, engine),
+    rows: engine.sources(state).map(item => ({
+      id: item.id, mark: 'source:' + item.id, title: item.title, subtitle: item.publisher,
+      meta: item.kind + (item.version > 1 ? ' · Версия ' + item.version : ''),
+      leftover: date(item.published, item.publicationPrecision)
+    })),
+    render: row => sourceReader(engine, state, row),
+    empty: state.kind || state.asOf
+      ? empty('Источники не найдены', 'Измените тип источника или дату.')
+      : empty('Источников пока нет', 'Добавьте документ для исследования.')
+  });
 }
 
 function relationRow(edge) {
@@ -111,24 +174,23 @@ function relationRow(edge) {
 }
 
 function entitiesView(engine, state) {
-  const entities = engine.entities();
   const edges = engine.relations(state.asOf);
-  const selected = entities.find(entity => entity.id === state.entity) ?? entities[0];
-  const relevant = edges.filter(edge => edge.from === selected?.id || edge.to === selected?.id);
-  return `${title('Сущности', 'Участники расследования и их связи с документальными основаниями.')}
-    <div class="filters">${snapshot(state, engine)}</div>
-    <div class="workspace-grid">
-      <section class="results"><div class="record-list">${entities.map(entity => `
-        <button type="button" class="list-row entity-row" aria-pressed="${entity.id === selected?.id}"
-          data-action="entity" data-id="${esc(entity.id)}">
-          <span><strong>${esc(entity.name)}</strong><small>${esc(entity.type)}</small></span><span aria-hidden="true">→</span>
-        </button>`).join('')}</div></section>
-      <aside class="inspector">${selected ? panel(`<p class="eyebrow">${esc(selected.type)}</p>
-        <h2 class="panel-title">${esc(selected.name)}</h2><p>${esc(selected.description)}</p>
-        ${action('Показать на графе', 'show-graph', { id: selected.id }, 'button-secondary')}
-        <div class="related-list">${relevant.map(relationRow).join('') || '<p>На эту дату связи не зафиксированы.</p>'}</div>`)
-      : ''}</aside>
-    </div>`;
+  return collection({
+    key: 'entities', title: 'Сущности', selected: state.entity, filtered: Boolean(state.asOf), filters: snapshot(state, engine),
+    rows: engine.entities().map(entity => {
+      const relevant = edges.filter(edge => edge.from === entity.id || edge.to === entity.id);
+      return {
+        id: entity.id, mark: 'entity:' + entity.id, title: entity.name, subtitle: entity.description,
+        meta: entity.type, leftover: 'Связи · ' + relevant.length, data: relevant
+      };
+    }),
+    render: row => `${monogram(row.meta)}
+      <h1>${esc(row.title)}</h1><p class="lead">${esc(row.subtitle)}</p>
+      <div class="toolbar">${action('Показать на графе', 'show-graph', { id: row.id })}</div>
+      <h2>Связи и основания · ${row.data.length}</h2>
+      <div class="related-list">${row.data.map(relationRow).join('') || '<p>На эту дату связи не зафиксированы.</p>'}</div>`,
+    empty: empty('Сущностей пока нет', 'В этом деле ещё не указаны участники.')
+  });
 }
 
 function relationshipGraph(entities, edges, current) {
@@ -235,15 +297,10 @@ export function sourceDialog(engine, state, id, page) {
   const source = engine.source(id);
   const current = source?.pages.find(item => item.page === page);
   if (!current) return '';
-  let artifactURL;
-  if (source.artifact && source.digest) {
-    artifactURL = apiURL('original/' + source.digest);
-    if (current.artifactPage) artifactURL.hash = 'page=' + current.artifactPage;
-  }
   return `<header class="source-modal-head">
-    <p class="eyebrow">${esc(source.kind)} · ${esc(source.publisher)}</p>
+    <p class="eyebrow">${esc(source.publisher)}</p>
     <h2 id="dialog-title">${esc(source.title)}</h2>
-    <div class="metadata">${badge('Версия ' + source.version)}<span>Опубликовано ${date(source.published, source.publicationPrecision)}</span><span>Поступило ${date(source.received)}</span></div>
+    ${sourceMetadata(source)}
   </header>
   ${source.coverage ? `<p class="metadata">${esc(source.coverage)}</p>` : ''}
   <div class="toolbar source-pager">
@@ -256,14 +313,7 @@ export function sourceDialog(engine, state, id, page) {
   ${current.method === 'ocr' ? '<p class="metadata">Текст распознан автоматически. Сверьте цитату со сканом.</p>' : ''}
   <div class="source-text">${esc(current.text) || 'На этой странице нет извлекаемого текста.'}</div>
   <div class="toolbar source-footer">${addCitation(id, page, state)}
-    ${artifactURL
-      ? `<a class="button button-secondary" href="${esc(artifactURL.href)}" target="_blank" rel="noopener">Оригинал в архиве</a>`
-      : action(source.local ? 'Скачать оригинал' : source.url ? 'Скачать выписку' : 'Скачать документ', 'original', { id })}
-    ${/^https:\/\//.test(current.url ?? source.url ?? '') ? `<a class="button button-quiet" href="${esc(current.url ?? source.url)}" target="_blank" rel="noopener noreferrer">Публикация</a>` : ''}
-    ${source.local ? action('Загрузить новую версию', 'import', { id }, 'button-quiet') : ''}
+    ${sourceActions(source, current)}
   </div>
-  <div class="source-versions"><h3>История версий</h3>${engine.versions(id).filter(version => !state.asOf || version.received <= state.asOf || version.id === id).map(version =>
-    version.id === id ? badge('Версия ' + version.version + ' · открыта')
-      : sourceLink('Версия ' + version.version + ' · ' + date(version.received), version.id, 1)
-  ).join(' ')}</div>`;
+  ${versionHistory(engine, state, id)}`;
 }

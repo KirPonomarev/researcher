@@ -1,3 +1,5 @@
+import { icon, setupTheme } from '../workbench.js';
+
 const $ = selector => document.querySelector(selector);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c =>
   ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]);
@@ -8,6 +10,70 @@ const stateOf = j => j.state === 'ready' && j.attempts ? 'Ждёт повтор�
   : j.state === 'ready' && j.cursor ? 'Наблюдение' : status[j.state];
 let data, example, current, draft, voice, busy = false, revision = 0;
 const selected = () => data.jobs.find(j => j.id === current);
+const compact = matchMedia('(max-width:760px)');
+const search = $('#job-search');
+
+for (const el of document.querySelectorAll('[data-icon]')) el.innerHTML = icon(el.dataset.icon);
+setupTheme();
+
+function showPanel(panel) {
+  document.body.dataset.panel = panel;
+  for (const b of document.querySelectorAll('#bottom button')) {
+    b.setAttribute('aria-current', b.dataset.panel === panel ? 'page' : 'false');
+  }
+  if (compact.matches) {
+    const target = { reader:$('main'), rail:search, trace:$('aside') }[panel];
+    if (target !== search) target.focus({ preventScroll:true });
+  }
+}
+
+function openReader() {
+  showPanel('reader');
+  $('main').scrollTop = 0;
+  $('.space').scrollTop = 0;
+}
+
+function toggleRail(closed) {
+  document.body.classList.toggle('collapsed', closed);
+  $(closed ? '#show-rail' : '#hide-rail').focus();
+}
+
+$('#show-rail').onclick = () => toggleRail(false);
+$('#hide-rail').onclick = () => toggleRail(true);
+for (const b of document.querySelectorAll('#bottom button')) b.onclick = () => showPanel(b.dataset.panel);
+showPanel('reader');
+
+function renderJobs() {
+  if (!data) return;
+  const query = search.value.trim().toLowerCase();
+  const jobs = data.jobs.filter(j =>
+    [j.spec.query, stateOf(j), j.id].some(field => field.toLowerCase().includes(query)));
+  $('#matches').textContent = query ? jobs.length + ' из ' + data.jobs.length : data.jobs.length;
+  $('#examples').hidden = Boolean(query);
+  $('#jobs').innerHTML = jobs.map(job => `<button data-job="${esc(job.id)}" aria-current="${job.id === current}">
+    <span>${esc(job.spec.query)}</span><small>${stateOf(job)} · ${time(job.created)}</small></button>`).join('')
+    || (query ? '<p>Заданий по этому запросу нет.</p>' : '<p>Здесь появятся запуски.</p>');
+}
+
+search.oninput = renderJobs;
+search.onkeydown = event => {
+  if (event.key === 'Enter') $('#jobs button')?.click();
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    $('#jobs button')?.focus();
+  }
+};
+document.addEventListener('keydown', event => {
+  if ((event.metaKey || event.ctrlKey) && event.code === 'KeyK') {
+    event.preventDefault();
+    if (compact.matches) showPanel('rail');
+    else toggleRail(false);
+    search.focus();
+    search.select();
+  } else if (event.key === 'Escape' && compact.matches && !search.value) {
+    showPanel('reader');
+  }
+});
 
 async function call(body, since) {
   const res = await fetch('/api/v1/desk' + (since == null ? '' : '?since=' + since), body ? { method:'POST', headers:{ 'Content-Type':'application/json' },
@@ -23,10 +89,12 @@ function clear() {
   $('#plan').replaceChildren();
   $('#plan').hidden = true;
   $('#prepare').hidden = false;
+  $('.hint').hidden = false;
   $('#error').textContent = '';
 }
 
 function choose(id) {
+  if (!data || busy && example) return;
   current = null;
   example = id;
   voice = null;
@@ -35,7 +103,6 @@ function choose(id) {
   $('#query').readOnly = id === 'isolated';
   $('#private').checked = id === 'isolated';
   $('#pace').hidden = id !== 'watch';
-  $('#voice').textContent = 'Пример голосового';
   $('#hint').textContent = {
     check:'Пульт предложит тезисы из научного дела. Перед запуском можно изменить выбор.',
     search:'Поиск по словам в документах обоих учебных дел. Попробуйте «эскроу» или «артроз».',
@@ -46,6 +113,7 @@ function choose(id) {
     b.setAttribute('aria-pressed', b.dataset.kind === (id === 'isolated' ? 'check' : id));
   }
   render();
+  openReader();
 }
 
 function command() {
@@ -57,15 +125,19 @@ function command() {
 async function prepare() {
   const input = command();
   const plan = await call({ action:'plan', ...input });
+  if (JSON.stringify(input) !== JSON.stringify(command())) return;
   draft = { input, id:crypto.randomUUID(), ...plan };
   $('#query').value = plan.spec.query;
   $('#prepare').hidden = true;
+  $('.hint').hidden = true;
   $('#plan').hidden = false;
   $('#plan').innerHTML = `<h2>${voice ? 'Учебная расшифровка · ' : ''}Подтвердите план</h2>` +
     plan.steps.map((step, i) => plan.spec.claimIds
       ? `<label><input type="checkbox" checked value="${esc(plan.spec.claimIds[i])}">${esc(step)}</label>`
       : `<p>${i + 1}. ${esc(step)}</p>`).join('') +
     '<button class="primary" data-action="submit">Запустить</button>';
+  $('#plan').focus({ preventScroll:true });
+  $('#plan').scrollIntoView({ block:'nearest' });
 }
 
 async function submit() {
@@ -76,7 +148,10 @@ async function submit() {
   const response = await call({ ...input, action:'submit', id, claimIds, confirmation:updated.confirmation });
   clear();
   current = response.id;
+  search.value = '';
   await reload();
+  openReader();
+  $('main').focus({ preventScroll:true });
 }
 
 function evidence(c) {
@@ -132,7 +207,7 @@ function renderResult(j) {
 
 function render() {
   const j = selected();
-  $('#section').textContent = j ? 'Задание / ' + j.id.slice(0,8) : 'Симулятор Telegram';
+  $('#section').textContent = j ? 'Задание ' + j.id.slice(0,8) : 'Новый запрос';
   $('#new').hidden = !j;
   $('#compose').hidden = Boolean(j);
   $('#result').hidden = !j;
@@ -140,8 +215,7 @@ function render() {
   $('#result').innerHTML = j ? renderResult(j) : '';
   for (const el of document.querySelectorAll('#result details')) el.open = open.includes(el.querySelector('summary').textContent);
   for (const b of document.querySelectorAll('[data-example]')) b.setAttribute('aria-current', !j && b.dataset.example === example);
-  $('#jobs').innerHTML = data.jobs.map(job => `<button data-job="${esc(job.id)}" aria-current="${job.id === current}">
-    <span>${esc(job.spec.query)}</span><small>${stateOf(job)} · ${time(job.created)}</small></button>`).join('') || '<p>Здесь появятся запуски.</p>';
+  renderJobs();
   const trail = data.events.filter(e => e.job === current).reverse();
   $('#trace').innerHTML = '<ol>' + (j ? trail.map(e => `<li><time>${time(e.at)}</time>${esc(e.note)}</li>`)
     : ['Подтвердить запрос', 'Собрать материалы', 'Проверить основания', 'Получить сводку'].map((step,i) => `<li><i>0${i + 1}</i>${step}</li>`)).join('') + '</ol>';
@@ -181,7 +255,7 @@ document.addEventListener('click', e => {
   if (!b || busy || !data) return;
   const { kind, example:sample, job, action } = b.dataset;
   if (kind || sample) choose(kind || sample);
-  if (job) { clear(); current = job; render(); }
+  if (job) { clear(); current = job; render(); openReader(); $('main').focus({ preventScroll:true }); }
   if (action === 'submit') run(submit);
   else if (action) run(async () => {
     await call({ action, id:current, cursor:selected().cursor });

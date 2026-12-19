@@ -9,13 +9,16 @@ import { reviewDialog, coverageDialog, verificationDialog } from './local-dialog
 import { api, apiURL, asBase64, loadCorpus } from './local-client.js';
 import { claimForm, journalForm, lineageForm, portPreviewDialog, renderIntegrations, renderJournal, restoreForm, welcomeView, workspaceForm } from './workspace-view.js';
 
+import { preference } from './workbench.js';
+import { mountShell, records } from './navigation.js';
+import { bindCollections, collection, selectRecord, setMarks } from './collection.js';
+
 const root = document.querySelector('#view-root');
 const dialog = document.querySelector('#dialog');
 const dialogBody = document.querySelector('#dialog-body');
 const appStatus = document.querySelector('#app-status');
 const toast = document.querySelector('#toast');
 const workspacePicker = document.querySelector('#workspace-picker');
-const mobileNav = document.querySelector('#mobile-nav');
 
 let engine;
 let laboratory;
@@ -32,11 +35,12 @@ let historicalRows = [];
 const overview = { data: null, error: '', loading: false };
 const importedFiles = new Map();
 const state = {
-  query: '', kind: '', asOf: '', entity: '', claimId: '', localHits: null, draft: [], draftTitle: '', draftNote: '', reports: [], reportId: ''
+  bookmarks: [], query: '', kind: '', asOf: '', entity: '', claimId: '', localHits: null, draft: [], draftTitle: '', draftNote: '', reports: [], reportId: ''
 };
 
 const view = () => {
   const name = location.hash.slice(1).split('/')[0];
+  if (name === 'saved') return name;
   if (localWorkspace && !name) return 'lab';
   if (localWorkspace && ['lab', 'monitor', 'evidence', 'journal', 'integrations'].includes(name)) return name;
   return Object.hasOwn(views, name) ? name : 'search';
@@ -61,22 +65,113 @@ function persist() {
   });
 }
 
-function updateStatus() {
-  const navButton = document.querySelector('.navigation [data-view="dossier"]');
-  if (navButton) {
-    navButton.setAttribute('aria-label', (localWorkspace ? 'Черновик, фрагментов ' : 'Досье, фрагментов ') + state.draft.length);
-    if (localWorkspace) navButton.querySelector('.nav-label').textContent = 'Черновик';
+const shell = mountShell({ dialog, openDialog, navigate, choose, goToWorkspace, engine:() => engine });
+const restoreList = bindCollections(root, { render, choose, toggleMark });
+
+// Keep only stable keys in synchronous browser preferences. Toggling a bookmark
+// must survive immediate navigation and must never overwrite another tab's draft.
+const marksKey = () => 'marks.' + workspaceStorageKey();
+function readMarks() {
+  try {
+    const saved = JSON.parse(preference(marksKey()) || '[]');
+    return Array.isArray(saved) ? saved.filter(k => typeof k === 'string') : [];
+  } catch { return []; }
+}
+
+function toggleMark(key) {
+  const remove = state.bookmarks.includes(key);
+  state.bookmarks = remove ? state.bookmarks.filter(k => k !== key) : [key,...state.bookmarks];
+  const saved = preference(marksKey(), JSON.stringify(state.bookmarks));
+  render();
+  announce((remove ? 'Закладка снята' : 'Добавлено в закладки') + (saved ? '' : ' · до закрытия страницы'));
+}
+
+window.addEventListener('storage', event => {
+  if (!engine || (event.key && event.key !== 'researcher.ui.' + marksKey())) return;
+  state.bookmarks = readMarks();
+  if (root.querySelector('[data-list]')) render();
+  else updateStatus();
+});
+
+function choose(key,id) {
+  if (key === 'fragment') {
+    openSource(id.id, id.page);
+    return;
   }
-  const local = importedFiles.size;
-  appStatus.textContent = localWorkspace ? '' : storage
-    ? (local ? 'Локальных источников · ' + local : 'Демонстрационная база')
+  if (key === 'jump') {
+    const split = id.indexOf(':');
+    key = {claim:'evidence',source:'sources',entity:'entities'}[id.slice(0,split)];
+    id = id.slice(split+1);
+    if (!key) return;
+    state.asOf = state.kind = '';
+    state.localHits = null;
+    searchAttempt++;
+    selectRecord(key,id,true);
+  }
+  if (key === 'entities') state.entity = id;
+  if (key === 'evidence') state.claimId = id;
+  if (key !== view()) { navigate(key); return; }
+  render();
+  if (matchMedia('(max-width:760px)').matches) root.querySelector('.sheet')?.focus({preventScroll:true});
+  else root.querySelector('.result-go[aria-pressed=true]')?.focus({preventScroll:true});
+}
+
+function savedView() {
+  const index = new Map(records(engine).map(item => [item.id,item]));
+  const rows = state.bookmarks.map(mark => index.has(mark) ? { ...index.get(mark), mark } : null).filter(Boolean);
+  return collection({key:'saved', title:'Закладки', rows,
+    render:row => `<div class="company-line">${row.meta}</div><h1>${esc(row.title)}</h1>
+      <p class="lead">${esc(row.subtitle)}</p>
+      <div class="toolbar"><button class="button button-primary" data-action="jump" data-id="${esc(row.id)}">Открыть в разделе</button></div>`,
+    empty:'<div class="empty"><h2>Пока нет закладок</h2><p>Нажмите значок закладки в списке тезисов, источников или сущностей.</p></div>' });
+}
+
+function updateStatus() {
+  shell.paint(view(), { lab:claimRows.length, dossier:state.draft.length, saved:state.bookmarks.length,
+    sources:engine.sources().length, entities:engine.entities().length, relations:engine.relations().length });
+  appStatus.textContent = localWorkspace ? 'Локальная база' : storage
+    ? (importedFiles.size ? 'Локальных источников · ' + importedFiles.size : 'Демонстрационная база')
     : 'Временная сессия';
+}
+
+// A copied link identifies a stable record, never a search query or an unsaved draft.
+const addressable = new Set(['lab','evidence','sources','entities']);
+function readRoute() {
+  const section = view();
+  if (!addressable.has(section) || !location.hash.includes('/')) return;
+  let id;
+  try { id = decodeURIComponent(location.hash.slice(location.hash.indexOf('/') + 1)); }
+  catch { return; }
+  if (!id) return;
+  if (section === 'lab') laboratory.select(id);
+  if (section === 'evidence') state.claimId = id;
+  if (section === 'entities') state.entity = id;
+  if (section === 'sources') state.kind = '';
+  state.asOf = '';
+  state.localHits = null;
+  searchAttempt++;
+  selectRecord(section,id,true);
+}
+
+function reflectRoute(section) {
+  if (!addressable.has(section)) return;
+  const list = root.querySelector('[data-list]');
+  const id = list?.dataset.list === section && list.dataset.detail === 'true'
+    ? list.querySelector('[data-record][aria-pressed=true]')?.dataset.record : '';
+  if (!id && !location.hash.includes('/')) return;
+  const hash = '#' + section + (id ? '/' + encodeURIComponent(id) : '');
+  if (hash !== location.hash) history.replaceState(null,'',hash);
 }
 
 function render(focus = false) {
   if (!engine) return;
   const current = view();
-  if (current === 'evidence') root.innerHTML = renderEvidence(engine, state);
+  setMarks(state.bookmarks);
+  const oldList = root.querySelector('[data-list]')?.dataset.list;
+  const oldRecord = root.querySelector('[data-record][aria-pressed=true]')?.dataset.record;
+  const oldScroll = root.querySelector('.paper')?.scrollTop;
+  if (current === 'saved') root.innerHTML = savedView();
+  else if (current === 'evidence') root.innerHTML = renderEvidence(engine, state);
   else if (['lab','monitor'].includes(current)) root.innerHTML = laboratory.show();
   else if (current === 'journal') root.innerHTML = renderJournal(engine, state, overview);
   else if (current === 'integrations') root.innerHTML = renderIntegrations(overview);
@@ -85,15 +180,16 @@ function render(focus = false) {
     void loadOverview();
   }
   if (current === 'evidence' && state.asOf && state.asOf !== historicalDate) void loadHistorical(state.asOf);
-  for (const button of document.querySelectorAll('.navigation button[data-view]')) {
-    if (button.dataset.view === current) button.setAttribute('aria-current', 'page');
-    else button.removeAttribute('aria-current');
-  }
   updateStatus();
-  if (localWorkspace) mobileNav.value = current;
+  restoreList();
+  reflectRoute(current);
+  if (!focus && oldScroll && oldList === root.querySelector('[data-list]')?.dataset.list
+    && oldRecord === root.querySelector('[data-record][aria-pressed=true]')?.dataset.record) {
+    root.querySelector('.paper').scrollTop = oldScroll;
+  }
   if (focus) {
-    root.focus({ preventScroll: true });
-    window.scrollTo(0, 0);
+    root.focus({ preventScroll:true });
+    root.scrollTop = 0;
   }
 }
 
@@ -191,6 +287,7 @@ function openGuide() {
   if (localWorkspace) {
     openDialog(`<h2 id="dialog-title">Как пользоваться</h2>
       <ol class="guide-list">
+        <li>Нажмите ⌘K или Ctrl+K, чтобы найти фрагмент, тезис или раздел. Значок закладки в списке сохраняет запись в этом браузере для текущего дела.</li>
         <li>В лаборатории задайте альтернативу и проверяемый исход. Нажмите «Проверить гипотезу» и изучите разбор.</li>
         <li>На вкладке «Устойчивость» временно исключите работу. В мониторинге можно найти публикации и отобрать карточки.</li>
         <li>Откройте доказательства и выберите отдельное утверждение.</li>
@@ -388,10 +485,10 @@ function original(id) {
 function markDraft(id, page, add, target) {
   if (add && !state.draft.some(ref => ref.sourceId === id && ref.page === page) && engine.citation(id, page)) {
     state.draft = [...state.draft, { sourceId: id, page }];
-    announce('Фрагмент добавлен в досье.');
+    announce(localWorkspace ? 'Фрагмент добавлен в черновик.' : 'Фрагмент добавлен в досье.');
   } else if (!add) {
     state.draft = state.draft.filter(ref => !(ref.sourceId === id && ref.page === page));
-    announce('Фрагмент убран из досье.');
+    announce(localWorkspace ? 'Фрагмент убран из черновика.' : 'Фрагмент убран из досье.');
   }
   persist();
   if (dialogSource) {
@@ -585,6 +682,8 @@ async function submitWorkspaceAction(form) {
         claimRows = [...claimRows, claim];
         state.claimId = claim.id;
         laboratory?.select(claim.id);
+        selectRecord('lab',claim.id,true);
+        selectRecord('evidence',claim.id,true);
         historicalDate = '';
         historicalRows = [];
         state.asOf = '';
@@ -699,6 +798,7 @@ document.addEventListener('click', event => {
     return;
   }
   switch (task) {
+    case 'jump': choose('jump',id); break;
     case 'guide': openGuide(); break;
     case 'create-workspace': if (localWorkspace && !importBusy) openDialog(workspaceForm()); break;
     case 'select-workspace': if (localWorkspace) goToWorkspace(id); break;
@@ -709,11 +809,7 @@ document.addEventListener('click', event => {
     case 'restore-workspace': if (localWorkspace && !importBusy) openDialog(restoreForm()); break;
     case 'preview-port': if (localWorkspace) void previewPort(id, target); break;
     case 'refresh-overview': invalidateOverview(); void loadOverview(); break;
-    case 'claim':
-      state.claimId = id;
-      refreshFrom(target);
-      if (window.matchMedia('(max-width: 760px)').matches) root.querySelector('#claim-detail')?.focus();
-      break;
+    case 'open-plan': laboratory.select(id); selectRecord('lab',id,true); navigate('lab'); break;
     case 'review-claim': openReview(id); break;
     case 'show-coverage': void showCoverage(); break;
     case 'verify-workspace': if (localWorkspace) void verifyWorkspace(target); break;
@@ -797,10 +893,10 @@ document.addEventListener('submit', event => {
   }
 });
 
-dialog.addEventListener('close', () => { dialogSource = null; });
+dialog.addEventListener('close', () => { if (!dialog.open) dialogSource = null; });
 window.addEventListener('hashchange', () => {
   if (laboratory && ['lab','monitor'].includes(view())) laboratory.invalidate();
-  if (location.hash !== '#view-root') render(true);
+  if (engine && location.hash !== '#view-root') { readRoute(); render(true); }
 });
 
 async function start() {
@@ -812,6 +908,7 @@ async function start() {
     ]);
     localWorkspace = Boolean(corpus.localWorkspace);
     if (corpus.welcome) {
+      document.querySelector('#case-name').textContent = 'Мои дела';
       document.querySelector('.app-shell').classList.add('is-welcome');
       document.querySelector('.brand').href = './';
       document.querySelector('.brand').setAttribute('aria-label', 'Ресерчер');
@@ -829,7 +926,7 @@ async function start() {
       engine.claims = ({ asOf } = {}) => asOf ? historicalClaims(asOf) : claimRows;
       laboratory = laboratoryUI({ root, dialog, engine: () => engine, render, view, navigate, openDialog,
         announce, download,
-        selectClaim(id) { state.claimId = id; state.asOf = ''; },
+        selectClaim(id) { state.claimId = id; state.asOf = ''; selectRecord('evidence',id,true); },
         updateClaim(claim) {
           claimRows = claimRows.map(row => row.id === claim.id ? claim : row);
           state.claimId = claim.id;
@@ -838,24 +935,6 @@ async function start() {
           invalidateOverview();
         }
       });
-      for (const section of ['lab', 'monitor', 'evidence', 'journal', 'integrations']) {
-        document.querySelector('[data-view="' + section + '"]').hidden = false;
-      }
-      updateStatus();
-      mobileNav.replaceChildren(...[...document.querySelectorAll('.navigation [data-view]')].map(button =>
-        new Option(button.textContent.trim(), button.dataset.view)));
-      document.querySelector('#open-desk').hidden = false;
-      mobileNav.add(new Option('Пульт журналиста ↗', 'desk'));
-      mobileNav.hidden = false;
-      mobileNav.addEventListener('change', () => {
-        if (mobileNav.value === 'desk') location.assign('/desk');
-        else navigate(mobileNav.value);
-      });
-      document.querySelector('#workspace-switch').hidden = false;
-      document.querySelector('.brand').href = '#lab';
-      document.querySelector('.brand').setAttribute('aria-label', 'Ресерчер, лаборатория');
-      document.querySelector('.workspace-label').textContent = 'Исследовательское дело';
-      document.querySelector('.workspace-name').textContent = corpus.case.title;
       if (!workspaceParam()) {
         const url = new URL(location.href);
         url.searchParams.set('workspace', workspaceId);
@@ -863,6 +942,7 @@ async function start() {
       }
       void loadWorkspaces();
     }
+    shell.mount(localWorkspace);
     state.query = corpus.case.defaultQuery;
     state.entity = corpus.case.leadEntity;
     state.draftTitle = corpus.case.title;
@@ -883,6 +963,8 @@ async function start() {
         announce('Не удалось восстановить часть локальных данных.');
       }
     }
+    state.bookmarks = readMarks();
+    readRoute();
     render();
   } catch (error) {
     appStatus.textContent = 'Ошибка загрузки';

@@ -1,3 +1,5 @@
+import { collection } from './collection.js';
+import { icon } from './workbench.js';
 import { esc, action } from './views.js';
 import { stances, verdicts } from './study.js';
 import { sensitivity } from './sensitivity.js';
@@ -36,40 +38,28 @@ function tree(items) {
   return output;
 }
 
-function branchList(items, selected, run) {
-  return `<div class="lab-index">
-    <div class="operation-heading"><h2>Тезисы <span class="claim-count">${items.length}</span></h2>
-      ${!run ? action('Добавить', 'create-claim', {}, 'button-small') : ''}</div>
-    ${tree(items).map(({ item, level }) => {
-      const result = run?.result?.find(r => r.id === item.id);
-      return `<button class="lab-branch level-${Math.min(level, 2)}" type="button" data-lab="branch" data-id="${esc(item.id)}"
-        aria-pressed="${selected.id === item.id}">
-        <span>${esc(title(item))}</span>${result ? `<small>${esc(verdicts[result.verdict])}</small>` : dots(item.refs)}</button>`;
-    }).join('')}
-    ${!run ? '<p class="lab-muted lab-key">● В пользу　▲ Ограничение<br>□ Контекст　◆ Против</p>' : ''}
-  </div>`;
-}
-
-function planDetails(item, lab) {
+function planDetails(item, lab, claim) {
   const { plan, id } = item;
   const facts = item.refs.map(ref => lab.facts[ref.sourceId]).find(Boolean);
-  return `<article class="lab-reading" tabindex="-1">
-    <div class="lab-kicker">${esc(designs[plan.design])} · редакция ${item.revision}</div>
-    <h2>${esc(item.question)}</h2>
-    <p>${esc(item.statement)}</p>
-    <p class="lab-muted">${esc(item.horizon || 'Границы ещё не заданы')}</p>
-    <div class="lab-method">
-      <h3>Другое объяснение</h3><p>${esc(plan.alternative)}</p>
-      <h3>Что позволит различить версии</h3><p>${esc(plan.test)}</p>
-    </div>
+  return `<div class="lab-reading" tabindex="-1">
+    <div class="company-line"><span class="monogram">${icon('lab')}</span>${esc(title(item))}</div>
+    <h2 class="record-title">${esc(item.question)}</h2>
+    <p class="lead">${esc(item.statement)}</p>
+    <div class="metadata"><span class="tag">${esc(designs[plan.design])}</span>
+      <span>Редакция ${item.revision}</span><span>Фрагменты · ${item.refs.length}</span><span>Локальные правила</span></div>
+    <div class="toolbar">${btn('Проверить гипотезу','launch',id,'button-primary')}${btn('Протокол','protocol',id)}${btn('Доказательства','evidence',id)}</div>
+    <section class="next-step"><h2>${icon('arrow')} Следующий шаг</h2><p>${esc(plan.test)}</p></section>
+    ${claim?.reasoning ? `<h3>${esc(verdicts[claim.verdict])}</h3><p>${esc(claim.reasoning)}</p>` : ''}
+    <h3>Границы вывода</h3><p>${esc(item.horizon || 'Границы ещё не заданы')}</p>
+    <h3>Другое объяснение</h3><p>${esc(plan.alternative)}</p>
+    ${btn('Создать ветку из альтернативы','derive',id,'button-quiet branch-action')}
     <details class="lab-fold"><summary>План поиска · три запроса</summary>
       ${list(plan.queries.map((q,i) => ['Основной', 'Ограничения', 'Альтернатива'][i] + ' · ' + q))}</details>
-    <details class="lab-fold"><summary>Привязанные фрагменты · ${item.refs.length}</summary>
+    <details class="lab-fold" open><summary>Привязанные фрагменты · ${item.refs.length}</summary>
       ${facts ? `<p>Наблюдения · ${esc(facts.site)}<br>Организация · ${esc(facts.affiliation)}</p>` : ''}
       ${item.refs.map(ref => `<div class="lab-cite">${dots([ref])}${source(ref)}</div>`).join('') || 'Добавьте свидетельства в карточке тезиса.'}
     </details>
-    <div class="toolbar">${btn('Настроить проверку','protocol',id)}${btn('Создать ветку из альтернативы','derive',id)}${btn('К доказательствам','evidence',id,'button-quiet')}</div>
-  </article>`;
+  </div>`;
 }
 
 function testView(lab, excluded) {
@@ -124,7 +114,7 @@ function reviewDetails(item, run, lab) {
   const roles = Object.keys(roleNames).filter(role => run.receipts.some(r => r.claimId === item.id && r.key.startsWith(role + '/')));
   return `<article class="lab-reading" tabindex="-1">
     <div class="lab-kicker">${esc(title(item))} · ${result ? 'рекомендация' : 'проверка'}</div>
-    <h2>${esc(result ? verdicts[result.verdict] : stages[run.state])}</h2>
+    <h2 class="record-title">${esc(result ? verdicts[result.verdict] : stages[run.state])}</h2>
     <p><b>Тезис</b> · ${esc(item.statement)}</p>
     ${roles.length ? `<div class="lab-route" aria-label="Роли в последнем раунде">${roles.map(role =>
       `<button type="button" data-lab="role" data-id="${role}">${roleNames[role]}</button>`).join('')}</div>` : ''}
@@ -163,37 +153,47 @@ export function labView(engine, state) {
   const { lab, run, tab } = state;
   const current = tab === 'review' ? run : null;
   const items = current ? current.packet.branches : lab.branches;
-  const selected = items.find(row => row.id === state.claim) ?? items[0];
-  const tabs = { plan: 'Гипотезы', review: 'Разбор', stress: 'Устойчивость', history: 'Запуски' };
-  const chooser = selected ? `<div class="lab-split">${branchList(items,selected,current)}
-    ${current ? reviewDetails(selected,current,lab) : planDetails(selected,lab)}</div>` : '';
-  const empty = `<section class="lab-empty"><h2>С чего начать проверку</h2>
-    <p>Выберите часть вопроса и уточните проверяемое утверждение.</p>
-    ${lab.drafts.map((q,i) => btn(q, 'draft', i)).join('')}${action('Свой тезис','create-claim')}</section>`;
+  const claims = new Map(engine.claims().map(row => [row.id,row]));
+  const labels = { plan: 'Тезисы', review: 'Разбор', stress: 'Устойчивость', history: 'Запуски' };
+  const tabs = `<div class="lab-tabs" aria-label="Вкладки лаборатории">
+    ${Object.entries(labels).map(([id,label]) => `<button type="button" data-lab="tab" data-id="${id}" aria-pressed="${tab === id}">
+      ${label}${id === 'history' && lab.runs.length ? ' · ' + lab.runs.length : ''}</button>`).join('')}
+  </div>`;
+  const help = `<details class="lab-help"><summary>Как устроена «Мясорубка»</summary>
+    <p>Первый раунд использует поисковые фрагменты без сохранённого вердикта. После него синтез и арбитр сверяют размеченные основания. Повторный раунд учитывает возражения. Результат остаётся предложением.</p>
+    <p>В этом режиме роли выполняют алгоритмы по заданным правилам. Они проверяют адреса и ограничения разметки. Смысл цитат сверяет редактор. Запросов к моделям нет.</p>
+    ${lab.flags.map(flag => `<p class="lab-warning">${esc(flag.message)}</p>`).join('')}
+  </details>`;
+  const drafts = `<div class="lab-drafts">${lab.drafts.map((q,i) => btn(q, 'draft', i)).join('')}</div>`;
+  if ((tab === 'plan' && items.length) || current) {
+    return collection({key:current ? 'review' : 'lab', title:current ? 'Разбор проверки' : 'Гипотезы',
+      selected:state.claim, tabs, tools:current ? '' : `<button class="icon-btn" data-action="create-claim" title="Добавить тезис" aria-label="Добавить тезис">${icon('plus')}</button>`,
+      rows:tree(items).map(({item,level}) => {
+        const result = current?.result?.find(r => r.id === item.id);
+        const parent = level && items.find(p => p.id===item.plan.parentId);
+        return {id:item.id, title:title(item), subtitle:item.question, data:item, mark:'claim:'+item.id,
+          keywords:item.statement, meta:result ? verdicts[result.verdict] : parent ? 'Ветка · '+title(parent) : designs[item.plan.design],
+          leftover:'Фрагменты · '+item.refs.length};
+      }),
+      render:({data:item}) => current ? runBar(current) + reviewDetails(item,current,lab) + help :
+        planDetails(item,lab,claims.get(item.id)) +
+        (lab.drafts.length > 1 ? `<details class="lab-help"><summary>Разобрать исходный вопрос на части</summary>
+         <p>Проверьте формулировку перед созданием тезиса.</p>${drafts}</details>` : '') + help
+    });
+  }
   const history = lab.runs.map(r => `<button type="button" class="lab-impact" data-lab="history" data-id="${esc(r.id)}">
     <span>${esc(time(r.created))} · ${esc(r.id.slice(0,8))}</span><span>${r.branches} тез. · ${r.finished} шагов</span>
     <span>${esc(stages[r.state])} →</span></button>`).join('');
   return `<div class="lab study-view">
-    <header class="lab-head"><div><div class="lab-kicker">Лаборатория · Локальные правила</div>
-      <h1>${esc(engine.study.title)}</h1></div>
+    <header class="lab-head"><h1>${esc(engine.study.title)}</h1>
       ${lab.branches.length ? btn('Проверить гипотезу','launch','','button-primary') : ''}</header>
-    <p class="page-description">${esc(engine.study.question)}</p>
-    <div class="lab-tabs" aria-label="Вкладки лаборатории">
-      ${Object.entries(tabs).map(([id,label]) => `<button type="button" data-lab="tab" data-id="${id}" aria-pressed="${tab === id}">
-        ${label}${id === 'history' ? ' · ' + lab.runs.length : ''}</button>`).join('')}
-    </div>
+    <p class="page-description">${esc(engine.study.question)}</p>${tabs}
     ${tab === 'history' ? history || '<p>Здесь появятся сохранённые запуски.</p>' :
       tab === 'stress' ? testView(lab,state.exclude) :
-      tab === 'review' ? (run ? runBar(run) + chooser : '<p>Запустите первую проверку для разбора рецензий.</p>') : chooser || empty}
-    ${tab === 'plan' && items.length && lab.drafts.length > 1 ? `<details class="lab-help">
-      <summary>Разобрать исходный вопрос на части</summary>
-      <p>Проверьте формулировку перед созданием тезиса.</p><div class="lab-drafts">
-      ${lab.drafts.map((q,i) => btn(q, 'draft', i)).join('')}</div></details>` : ''}
-    <details class="lab-help"><summary>Как устроена «Мясорубка»</summary>
-      <p>Первый раунд использует поисковые фрагменты без сохранённого вердикта. После него синтез и арбитр сверяют размеченные основания. Повторный раунд учитывает возражения. Результат остаётся предложением.</p>
-      <p>В этом режиме роли выполняют алгоритмы по заданным правилам. Они проверяют адреса и ограничения разметки. Смысл цитат сверяет редактор. Запросов к моделям нет.</p>
-      ${lab.flags.map(flag => `<p class="lab-warning">${esc(flag.message)}</p>`).join('')}
-    </details>
+      tab === 'review' ? '<p>Запустите первую проверку для разбора рецензий.</p>' :
+      `<section class="lab-empty"><h2>С чего начать проверку</h2>
+      <p>Выберите часть вопроса и уточните проверяемое утверждение.</p>${drafts}${action('Свой тезис','create-claim')}</section>`}
+    ${help}
   </div>`;
 }
 
@@ -205,8 +205,8 @@ export function labDialog(task, state, id) {
     <p>Проверка зафиксирует текущий корпус, протокол и разметку. Внешние модели выключены.</p>
     <form data-labform="launch">
     <label class="field">Объём проверки<select name="branch">
-    ${all.length <= 24 ? option('','Все тезисы · ' + all.length) : ''}
-    ${all.map(b => option(b.id, title(b))).join('')}</select></label>
+    ${all.length <= 24 ? option('','Все тезисы · ' + all.length,id) : ''}
+    ${all.map(b => option(b.id, title(b),id)).join('')}</select></label>
     <label class="field">Максимум раундов<select name="rounds">
     ${option(1,'Один · без повторной проверки')}${option(2,'Два · с учётом возражений',2)}${option(3,'Три · до стабилизации')}</select></label>
     ${submit('Запустить проверку')}</form>`;

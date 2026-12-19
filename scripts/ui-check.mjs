@@ -48,9 +48,13 @@ try {
       await page.setViewportSize({width,height:990});
       const overflow = await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth);
       assert.equal(overflow,0,'Горизонтальная прокрутка · ' + name + ' · ' + width);
+      const clipped = await page.evaluate(() => [...document.querySelectorAll('.app-main,.tray,.paper,.app-header,.finder,.record-list,.sheet,#rail,.space,main')]
+        .filter(box => box.clientWidth && box.scrollWidth > box.clientWidth + 1)
+        .map(box => [box.id || box.className,box.scrollWidth,box.clientWidth]));
+      assert.deepEqual(clipped,[], 'Переполнение панелей · ' + name + ' · ' + width + ' · ' + JSON.stringify(clipped));
       if (width <= 720 && !name.startsWith('desk')) {
         assert.ok(await el('#mobile-nav').isVisible());
-        assert.equal(await el('#mobile-nav').inputValue(),page.url().split('#')[1]);
+        assert.equal(await el('#mobile-nav').inputValue(),new URL(page.url()).hash.slice(1).split('/')[0]);
         assert.equal(await el('.navigation').isVisible(),false);
       }
       if (width === 390 || width === 1440) await capture(name + '-' + width);
@@ -59,7 +63,73 @@ try {
 
   await page.goto(origin+'/#lab');
   await el('.lab-branch').waitFor();
+  await click('.brand-line [data-shell="rail"]');
+  assert.equal(await el('.sidebar').isVisible(),false);
+  await click('.open-rail');
+  await el('[data-in-list]').fill('зараженный');
+  assert.equal(await page.locator('.lab-branch').count(),1);
+  await click('[data-list-action="reset"]');
+  await click('[data-mark="claim:lung-parasite"]');
+  await click('[data-list-action="filters"]');
+  await click('[data-saved-only]');
+  assert.equal(await page.locator('.lab-branch').count(),1);
+  await click('[data-saved-only]');
+  await click('[data-list-action="filters"]');
+  await click('[data-list-action="expand"]');
+  assert.equal(await el('.paper').isVisible(),false);
   await task('branch','lung-parasite');
+  assert.equal(new URL(page.url()).hash,'#lab/lung-parasite');
+  await click('button[data-theme="dark"]');
+  await page.reload();
+  await el('.lab-reading').waitFor();
+  assert.equal(await el('html').getAttribute('data-theme'),'dark');
+  assert.equal(await el('.result-go[aria-pressed=true]').getAttribute('data-id'),'lung-parasite');
+  assert.equal(await el('[data-mark="claim:lung-parasite"]').getAttribute('aria-pressed'),'true');
+  await capture('lab-dark');
+  await click('button[data-theme="light"]');
+  await click('[data-view="saved"]');
+  await click('[data-action="jump"]');
+  await el('#claim-detail').waitFor();
+  assert.equal(await el('.result-go[aria-pressed=true]').getAttribute('data-id'),'lung-parasite');
+  await checkLayout('evidence');
+  await click('[data-action="open-plan"]');
+  await el('.lab-reading').waitFor();
+  await page.keyboard.press('Control+k');
+  await el('#quick-query').fill('Источники');
+  await el('#quick-query').press('Enter');
+  await el('[data-list="sources"]').waitFor();
+  await checkLayout('sources');
+  await click('.record-list .result-go');
+  await click('.sheet .citation-action');
+  assert.equal(await el('.navigation [data-view="dossier"] small').textContent(),'1');
+  await click('.sheet .citation-action');
+  await click('[data-view="entities"]');
+  await el('[data-list="entities"]').waitFor();
+  await click('.record-list .result-go');
+  await click('[data-action="show-graph"]');
+  await el('.graph').waitFor();
+  for (const section of ['search','timeline','journal','integrations','dossier']) {
+    await click('.navigation [data-view="'+section+'"]');
+    await el('.navigation [data-view="'+section+'"][aria-current="page"]').waitFor();
+    await checkLayout(section);
+  }
+  await click('.quick');
+  await el('#quick-query').fill('заражённый лось');
+  await el('#quick-items button').first().click();
+  await el('#claim-title').filter({hasText:'заражённый лось'}).waitFor();
+  await click('[data-action="open-plan"]');
+  await el('.lab-reading').waitFor();
+  await page.setViewportSize({width:390,height:850});
+  await click('[data-list-action="back"]');
+  assert.equal(await el('.paper').isVisible(),false);
+  await task('branch','lung-parasite');
+  assert.equal(await el('.tray').isVisible(),false);
+  await page.setViewportSize({width:1440,height:990});
+  await click('[data-mark="claim:lung-parasite"]');
+  assert.equal(await el('[data-mark="claim:lung-parasite"]').getAttribute('aria-pressed'),'false');
+  await page.reload();
+  await el('.lab-reading').waitFor();
+  assert.equal(await el('[data-mark="claim:lung-parasite"]').getAttribute('aria-pressed'),'false','Закладка снята после перезагрузки');
   await checkLayout('lab');
   await task('tab','stress');
   const select = el('[data-lab-field="exclude"]');
@@ -115,6 +185,12 @@ try {
   await el('#workspace-form [name="question"]').fill('Когда приняли решение? Когда открылась переправа?');
   await click('#workspace-form button[type="submit"]');
   await el('.claim-empty').waitFor();
+  await page.setViewportSize({width:390,height:850});
+  await click('.bottom [data-shell="directory"]');
+  await el('#quick-query').fill('Волк — санитар леса');
+  await el('#quick-items button').filter({hasText:'Перейти к делу'}).waitFor();
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({width:1440,height:990});
   await click('[data-view="lab"]');
   await task('draft','1');
   assert.equal(await el('#claim-form [name=question]').inputValue(),'Когда открылась переправа?');
@@ -157,6 +233,50 @@ try {
   await click('#prepare');
   await click('[data-action="submit"]');
   await el('#result summary').waitFor();
+  // Check both other entry points without reusing the research archive.
+  async function checkEntry(empty) {
+    const child = spawn(process.execPath,['scripts/serve.mjs',...(empty ? ['--research'] : [])],{
+      env:{ ...process.env, RESEARCHER_HOME:join(directory,'empty'), RESEARCHER_PORT:'0',
+        RESEARCHER_EMPTY:'1', RESEARCHER_WORKSPACE:undefined }, stdio:['ignore','pipe','inherit']
+    });
+    const stopped = once(child,'exit');
+    try {
+      const [line] = await once(createInterface({input:child.stdout}),'line',{signal:AbortSignal.timeout(15000)});
+      origin = line.split(' · ')[1];
+      assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
+      await page.goto(origin+'/#search');
+      if (empty) {
+        await click('.welcome-view [data-action="create-workspace"]');
+        await el('#workspace-form').waitFor();
+        await el('#workspace-form [name=title]').fill('Чистая база');
+        await el('#workspace-form [name=question]').fill('Что изменилось?');
+        await click('#workspace-form button[type=submit]');
+        await el('.claim-empty').waitFor();
+        assert.equal(await el('.navigation [data-view=saved] small').textContent(),'');
+        return;
+      }
+      await el('[data-list="search"] .result-go').waitFor();
+      await checkLayout('demo');
+      await el('.search-input').fill('терминал');
+      await click('#search-form button');
+      await click('.sheet .citation-action');
+      await click('[data-view="dossier"]');
+      await click('#dossier-form button');
+      await el('[data-action="export"]').waitFor();
+      await click('.quick');
+      await el('#quick-query').fill('терминал');
+      await click('#quick-items button:last-child');
+      await el('.source-text').waitFor();
+      await page.keyboard.press('Escape');
+    } finally {
+      child.kill();
+      await stopped;
+    }
+  }
+  if (!process.env.QA_ORIGIN) {
+    await checkEntry(false);
+    await checkEntry(true);
+  }
   assert.deepEqual(failures,[]);
   console.log('Chrome · лаборатория и пульт, шесть ширин, все три сценария и поиск прошли без внешних запросов.');
 } finally {

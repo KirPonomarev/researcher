@@ -1,3 +1,6 @@
+import { collection } from './collection.js';
+import { icon } from './workbench.js';
+
 const verdicts = {
   supported: 'Подтверждено в границах данных',
   limited: 'Ограниченные основания',
@@ -35,16 +38,6 @@ function time(value) {
 function verdict(key) {
   const tone = Object.hasOwn(verdicts, key) ? key : 'unproven';
   return `<span class="claim-verdict claim-verdict-${tone}">${verdicts[tone]}</span>`;
-}
-
-function claimButton(claim, selected) {
-  return `<li>
-      <button type="button" class="claim-choice" data-action="claim" data-id="${escape(claim.id)}"
-        aria-controls="claim-detail" aria-pressed="${selected}">
-        <strong>${escape(claim.question || claim.statement)}</strong>
-        ${verdict(claim.verdict)}
-      </button>
-    </li>`;
 }
 
 function sourceButton(item) {
@@ -115,9 +108,14 @@ function claimDetail(claim, historical) {
           ${claim.revision ? `<span>Версия ${escape(claim.revision)}</span>` : ''}
           ${time(claim.revisionDate)}
         </div>
-        <h2 id="claim-title">${escape(claim.question || claim.statement)}</h2>
+        <h2 class="record-title" id="claim-title">${escape(claim.question || claim.statement)}</h2>
         ${claim.question && claim.question !== claim.statement ? `<p class="claim-statement">${escape(claim.statement)}</p>` : ''}
       </header>
+      <div class="toolbar">
+        ${historical ? '' : `<button type="button" class="button button-primary" data-action="open-plan" data-id="${escape(claim.id)}">К гипотезе</button>`}
+        <button type="button" class="button" data-action="show-coverage">Журнал и архив</button>
+        <button type="button" class="button" data-action="export-study">Выпустить досье</button>
+      </div>
       <section class="claim-assessment" aria-labelledby="claim-verdict-title">
         <div class="claim-assessment-head">
           <h3 id="claim-verdict-title" class="sr-only">Оценка утверждения</h3>
@@ -138,9 +136,11 @@ function claimDetail(claim, historical) {
 function method(study) {
   const protocol = study.protocol ?? [];
   const limitations = study.limitations ?? [];
-  if (!protocol.length && !limitations.length && !study.snapshot) return '';
+  if (!protocol.length && !limitations.length && !study.snapshot && !study.scope && !study.question) return '';
   return `<details class="claim-disclosure study-method">
       <summary>Протокол исследования</summary>
+      ${study.question ? `<p>${escape(study.question)}</p>` : ''}
+      ${study.scope ? `<p>${escape(study.scope)}</p>` : ''}
       ${study.snapshot ? `<p>Срез исходного корпуса · ${time(study.snapshot) || escape(study.snapshot)}</p>` : ''}
       ${protocol.length ? `<ol>${protocol.map(step => `<li>${escape(step)}</li>`).join('')}</ol>` : ''}
       ${limitations.length ? `<h3>Ограничения</h3><ul>${limitations.map(item => `<li>${escape(item)}</li>`).join('')}</ul>` : ''}
@@ -151,45 +151,19 @@ export function renderEvidence(engine, state) {
   const study = engine.study ?? {};
   const asOf = state.asOf ?? '';
   const claims = engine.claims({ asOf });
-  const selected = claims.find(claim => claim.id === (state.claimId ?? state.claim)) ?? claims[0];
-  return `<div class="study-view">
-      <header class="page-intro study-intro">
-        <p class="eyebrow">Исследовательское дело</p>
-        <h1 class="page-title">${escape(study.title || 'Доказательства')}</h1>
-        ${study.question ? `<p class="page-description study-question">${escape(study.question)}</p>` : ''}
-        ${study.scope ? `<p class="page-description study-scope">${escape(study.scope)}</p>` : ''}
-      </header>
-      <div class="study-toolbar">
-        <div class="filters study-filters">
-          <label class="field">Срез оценки
-            <input type="date" name="asOf" value="${escape(asOf)}">
-          </label>
-          ${asOf ? '<button type="button" class="button button-quiet" data-action="clear-date">Текущий срез</button>' : ''}
-        </div>
-        <div class="toolbar study-actions">
-          ${!asOf ? '<button type="button" class="button" data-view="lab">Лаборатория</button>' : ''}
-          <button type="button" class="button button-quiet" data-action="show-coverage">Журнал и архив</button>
-          ${claims.length ? '<button type="button" class="button button-primary" data-action="export-study">Выпустить досье</button>' : ''}
-        </div>
-      </div>
-      <div class="study-layout">
-        <section class="study-sidebar" aria-labelledby="claim-list-title">
-          <div class="operation-heading">
-            <h2 id="claim-list-title">Утверждения <span class="claim-count">${claims.length}</span></h2>
-            ${!asOf && claims.length ? '<button type="button" class="button button-small" data-action="create-claim">Добавить</button>' : ''}
-          </div>
-          ${claims.length ? `<ul class="claim-choices">${claims.map(claim => claimButton(claim, claim.id === selected.id)).join('')}</ul>` : ''}
-          ${method(study)}
-        </section>
-        ${selected ? claimDetail(selected, Boolean(asOf)) : `<div id="claim-detail" class="claim-empty">
-          <h2>${asOf ? 'Нет оценок для этого среза' : 'Что вы хотите проверить?'}</h2>
-          <p>${asOf ? 'Выберите более позднюю дату или откройте текущие оценки.'
-    : 'Запишите первый тезис. Затем найдите фрагменты в источниках, оцените их и соберите досье.'}</p>
-          ${asOf ? '' : `<div class="toolbar">
-            <button type="button" class="button button-primary" data-action="create-claim">Создать утверждение</button>
-            <button type="button" class="button" data-action="import">Добавить источник</button>
-          </div>`}
-        </div>`}
-      </div>
-    </div>`;
+  return collection({
+    key:'evidence', title:'Доказательства', selected:state.claimId, filtered:Boolean(asOf),
+    tools:asOf ? '' : `<button class="icon-btn" data-action="create-claim" title="Добавить тезис" aria-label="Добавить тезис">${icon('plus')}</button>`,
+    rows:claims.map(c => ({id:c.id, title:c.category || c.question, subtitle:c.question || c.statement, meta:verdicts[c.verdict],
+      leftover:'Версия '+c.revision, mark:'claim:'+c.id, keywords:c.statement, data:c})),
+    filters:`<label class="field">Срез оценки<input type="date" name="asOf" value="${escape(asOf)}"></label>
+      ${asOf ? '<button type="button" class="button button-quiet" data-action="clear-date">Текущий срез</button>' : ''}`,
+    render:({data}) => claimDetail(data,Boolean(asOf)) + method(study),
+    empty:`<div id="claim-detail" class="claim-empty">
+      <h2>${asOf ? 'Нет оценок для этого среза' : 'Что вы хотите проверить?'}</h2>
+      <p>${asOf ? 'Выберите более позднюю дату или откройте текущие оценки.' : 'Запишите первый тезис. Затем найдите фрагменты в источниках, оцените их и соберите досье.'}</p>
+      <div class="toolbar">${asOf ? '<button class="button" data-action="clear-date">Текущий срез</button>' :
+        '<button class="button button-primary" data-action="create-claim">Создать утверждение</button><button class="button" data-action="import">Добавить источник</button>'}
+      </div></div>`
+  });
 }

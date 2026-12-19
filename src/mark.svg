@@ -1,1 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#5f2822"/><path d="M8 11h16M8 16h12M8 21h8" stroke="#efede7" stroke-width="2"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="2048" height="2048" viewBox="0 0 2048 2048" role="img" aria-labelledby="title" shape-rendering="geometricPrecision">
+  <title id="title">Ресерчер — лупа с прицелом</title>
+  <rect width="2048" height="2048" fill="#FCF7E9"/>
+  <g transform="translate(1024 1024)" fill="#000000">
+    <rect x="580" y="-82" width="336" height="164" transform="rotate(45)"/>
+    <circle cx="0" cy="0" r="640"/>
+    <circle cx="0" cy="0" r="524" fill="#FCF7E9"/>
+    <path d="M-580 0H-176 M176 0H580 M0 -580V-176 M0 176V580" fill="none" stroke="#000000" stroke-width="60" stroke-linecap="butt"/>
+    <circle cx="0" cy="0" r="116" fill="#FF0000"/>
+  </g>
+</svg>

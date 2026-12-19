@@ -1,3 +1,4 @@
+import { selectRecord } from './collection.js';
 import { api } from './local-client.js';
 import { esc } from './views.js';
 import { labView, labDialog } from './lab-view.js';
@@ -51,6 +52,7 @@ export function laboratoryUI({ root, dialog, engine, render, view, navigate, ope
     state.tab = 'review';
     state.lab = await api('lab');
     if (!run.packet.branches.some(b => b.id === state.claim)) state.claim = run.packet.branches[0].id;
+    selectRecord('review',state.claim,true);
     if (view() !== 'lab') navigate('lab');
     else render(true);
   }
@@ -81,7 +83,7 @@ export function laboratoryUI({ root, dialog, engine, render, view, navigate, ope
       }
       case 'branch': case 'inspect':
         state.claim = id;
-        if (task === 'inspect') state.tab = 'plan';
+        if (task === 'inspect') { state.tab = 'plan'; selectRecord('lab',id,true); }
         break;
       case 'evidence': selectClaim(id); navigate('evidence'); return;
       case 'protocol': case 'accept': case 'launch': openDialog(labDialog(task,state,id)); return;

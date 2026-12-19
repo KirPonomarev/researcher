@@ -3,63 +3,96 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#fdfdfc">
   <meta name="description" content="Учебный пульт журналиста с локальной проверкой тезисов, наблюдением и журналом решений.">
   <title>Ресерчер · Пульт журналиста</title>
   <link rel="icon" href="/src/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/src/workbench.css">
   <link rel="stylesheet" href="/src/desk/style.css">
   <script type="module" src="/src/desk/client.js"></script>
 </head>
-<body>
-  <header>
-    <a class="brand" href="/desk">Ресерчер</a>
-    <span class="mode">Учебный пульт</span>
-    <a class="back" href="/index.html#lab">Лаборатория ↗</a>
-  </header>
-  <div class="page">
-    <nav aria-label="Дела">
-      <h2>Новый запрос</h2>
-      <div id="examples">
-        <button data-example="check"><i>01</i> Волк и экосистема</button>
-        <button data-example="watch"><i>02</i> Северный терминал</button>
-        <button data-example="isolated"><i>03</i> Анонимный источник</button>
+<body data-panel="reader">
+  <div class="workspace">
+    <nav id="rail" aria-label="Примеры и задания">
+      <div class="brandline">
+        <a class="brand" href="/desk"><img class="brand-icon" src="/src/mark.svg" alt="">Ресерчер</a>
+        <button id="hide-rail" class="icon" aria-label="Скрыть меню" title="Скрыть меню" data-icon="panel" aria-controls="rail"></button>
       </div>
-      <h2 class="past">Мои задания</h2>
-      <div id="jobs"></div>
+      <label class="search">
+        <span data-icon="search"></span>
+        <input id="job-search" type="search" aria-label="Поиск заданий" placeholder="Поиск заданий" aria-keyshortcuts="Meta+k Control+k">
+        <kbd>⌘ K</kbd>
+      </label>
+      <div class="rail-scroll">
+        <div id="examples">
+          <h2>Примеры</h2>
+          <button data-example="check"><span data-icon="lab"></span>Волк и экосистема</button>
+          <button data-example="watch"><span data-icon="pulse"></span>Северный терминал</button>
+          <button data-example="isolated"><span data-icon="file"></span>Анонимный источник</button>
+        </div>
+        <h2 class="past">Мои задания <span id="matches" role="status"></span></h2>
+        <div id="jobs"></div>
+      </div>
+      <a class="back" href="/index.html#lab"><span data-icon="grid"></span>Лаборатория<span data-icon="arrow"></span></a>
     </nav>
-    <main>
-      <div class="line"><span id="section">Симулятор Telegram</span><button id="new" hidden>Новый запрос</button></div>
-      <form id="compose">
-        <h1>Что проверить?</h1>
-        <div class="actions" id="kinds" aria-label="Задача">
-          <button type="button" data-kind="check">Гипотеза</button>
-          <button type="button" data-kind="search">Поиск</button>
-          <button type="button" data-kind="watch">Следить</button>
+    <div class="desk">
+      <header>
+        <button id="show-rail" class="icon" aria-label="Открыть меню" title="Открыть меню" data-icon="panel" aria-controls="rail"></button>
+        <div class="path"><span>Учебный пульт</span><span data-icon="arrow"></span><span id="section">Новый запрос</span></div>
+        <button id="new" class="tool" hidden><span data-icon="plus"></span>Новый запрос</button>
+        <div class="themes" role="group" aria-label="Тема оформления">
+          <button data-theme="light" data-icon="sun" aria-label="Светлая тема" title="Светлая тема"></button>
+          <button data-theme="dark" data-icon="moon" aria-label="Тёмная тема" title="Тёмная тема"></button>
         </div>
-        <label class="sr" for="query">Текст запроса</label>
-        <textarea id="query" rows="3" maxlength="400" required></textarea>
-        <div class="line">
-          <button type="button" id="voice">Пример голосового</button>
-          <label class="flag"><input type="checkbox" id="private"> Без цензуры</label>
-        </div>
-        <p id="hint"></p>
-        <label id="pace" hidden>Интервал
-          <select id="interval"><option value="30000">30 секунд</option><option value="300000">5 минут</option><option value="1800000">30 минут</option></select>
-        </label>
-        <button class="primary" id="prepare">Составить план</button>
-      </form>
-      <section id="plan" hidden></section>
-      <p role="alert" id="error"></p>
-      <section id="result" hidden></section>
-    </main>
-    <aside>
-      <h2>Ход проверки</h2>
-      <div id="trace"></div>
-      <details id="system">
-        <summary>Система</summary>
-        <dl id="status"></dl>
-        <p>Внешние API, Tor и VPS отключены. Учебные дела отделены от рабочего архива.</p>
-      </details>
-    </aside>
+      </header>
+      <div class="space">
+        <main tabindex="-1">
+          <div class="reader">
+            <div class="context"><span data-icon="send"></span>Симулятор Telegram</div>
+            <form id="compose">
+              <h1>Что проверить?</h1>
+              <div id="kinds" role="group" aria-label="Задача">
+                <button type="button" data-kind="check">Гипотеза</button>
+                <button type="button" data-kind="search">Поиск</button>
+                <button type="button" data-kind="watch">Следить</button>
+              </div>
+              <label class="sr" for="query">Текст запроса</label>
+              <textarea id="query" rows="3" maxlength="400" aria-describedby="hint" required></textarea>
+              <div class="line">
+                <button type="button" id="voice" class="tool"><span data-icon="play"></span>Пример голосового</button>
+                <label class="flag"><input type="checkbox" id="private"> Без цензуры</label>
+              </div>
+              <label id="pace" hidden>Интервал
+                <select id="interval"><option value="30000">30 секунд</option><option value="300000">5 минут</option><option value="1800000">30 минут</option></select>
+              </label>
+              <div class="hint">
+                <h2><span data-icon="arrow"></span>Следующий шаг</h2>
+                <p id="hint"></p>
+              </div>
+              <button class="primary" id="prepare">Составить план</button>
+            </form>
+            <section id="plan" tabindex="-1" hidden></section>
+            <p role="alert" id="error"></p>
+            <section id="result" hidden></section>
+          </div>
+        </main>
+        <aside aria-labelledby="process" tabindex="-1">
+          <h2 id="process">Ход проверки</h2>
+          <div id="trace"></div>
+          <details id="system">
+            <summary>Система</summary>
+            <dl id="status"></dl>
+            <p>Внешние API, Tor и VPS отключены. Учебные дела отделены от рабочего архива.</p>
+          </details>
+        </aside>
+      </div>
+    </div>
+    <nav id="bottom" aria-label="Панели пульта">
+      <button data-panel="reader"><span data-icon="file"></span>Запрос</button>
+      <button data-panel="rail"><span data-icon="list"></span>Задания</button>
+      <button data-panel="trace"><span data-icon="pulse"></span>Проверка</button>
+      <a href="/index.html#lab"><span data-icon="lab"></span>Лаборатория</a>
+    </nav>
   </div>
   <div role="status" class="sr" id="live"></div>
 </body>
