@@ -9,7 +9,7 @@ release=$(date -u +%Y%m%d-%H%M%S)-$(git rev-parse --short HEAD)
 ssh=(ssh -T -o BatchMode=yes -o ConnectTimeout=10 "$host")
 "${ssh[@]}" 'set -e; test -x ~/researcher-bot/bin/node; test -x ~/researcher-bot/bin/ffmpeg; umask 077; mkdir ~/researcher-bot/releases/'"$release"
 export COPYFILE_DISABLE=1
-tar -cf - bot/*.mjs scripts/sqlite.mjs scripts/workspace-primitives.mjs research-core/desk/queue.mjs \
+tar --format=ustar -cf - bot/*.mjs scripts/sqlite.mjs scripts/workspace-primitives.mjs research-core/desk/queue.mjs \
     research-core/protocol.mjs deploy/researcher-bot.service test/bot.test.js |
   "${ssh[@]}" "set -e; umask 077; cd ~/researcher-bot/releases/$release; tar --no-same-owner -xf -"
 "${ssh[@]}" "set -e; cd ~/researcher-bot/releases/$release; sh -s" <<'REMOTE'

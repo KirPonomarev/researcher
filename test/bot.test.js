@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sha } from '../scripts/workspace-primitives.mjs';
@@ -14,6 +14,38 @@ const key = Buffer.alloc(32, 54);
 const sample = 'В начале месяца открылся выставочный зал.';
 const updated = 'Выставочный зал переехал в другое здание.';
 const code = 'a'.repeat(48);
+
+test('Первичная настройка в отдельном HOME · проверка токенов, права и запуск без живой сети', t => {
+  const home = mkdtempSync(join(tmpdir(), 'editor-setup-'));
+  t.after(() => rmSync(home,{ recursive:true, force:true }));
+  const boot = `
+    globalThis.fetch = async (input, options) => {
+      const path = new URL(input).pathname;
+      if (path.endsWith('/getMe')) return Response.json({ ok:true,result:{ is_bot:true,id:123,username:'example_fixture_bot' } });
+      if (path.endsWith('/getWebhookInfo')) return Response.json({ ok:true,result:{ url:'' } });
+      if (path === '/user/balance') return Response.json({ is_available:true });
+      if (path.endsWith('/getUpdates')) {
+        process.kill(process.pid,'SIGTERM');
+        return new Promise((resolve,reject) => options.signal.addEventListener('abort', reject));
+      }
+      throw new Error('unexpected network request');
+    };
+    await import('./bot/main.mjs');
+  `;
+  const invoke = args => spawnSync(process.execPath, ['--input-type=module','-e',boot,'test',...args], {
+    env:{ ...process.env, HOME:home }, encoding:'utf8', timeout:10_000,
+    input:'123:' + 'T'.repeat(35) + '\n' + 'K'.repeat(38) + '\n\n'
+  });
+  const setup = invoke(['setup']);
+  assert.equal(setup.status, 0, setup.stderr);
+  assert.match(setup.stdout, /https:\/\/t.me\/example_fixture_bot\?start=[a-f0-9]{48}/);
+  assert.doesNotMatch(setup.stdout + setup.stderr, /T{12}|K{12}/);
+  const credentials = join(home,'.config/researcher-bot/credentials.json');
+  assert.equal(statSync(credentials).mode & 0o777, 0o600);
+  const started = invoke([]);
+  assert.equal(started.status,0,started.stderr);
+  assert.match(started.stdout,/обработчик запущен/);
+});
 const chat = { id:123, type:'private' };
 function message(text, id = 1, props = {}) {
   return { update_id:id, message:{ text, message_id:id, from:{ id:123 }, chat, ...props } };

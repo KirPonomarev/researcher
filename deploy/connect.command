@@ -7,7 +7,7 @@ umask 077
 host=${1:-}
 if [[ -z "$host" ]]; then read -r -p "SSH-псевдоним VPS: " host; fi
 [[ "$host" =~ ^[[:alnum:]][[:alnum:]_.@-]*$ ]] || exit 1
-ssh -T -o BatchMode=yes -o ConnectTimeout=10 "$host" 'test -x "$HOME/researcher-bot/bin/node" && test -f "$HOME/researcher-bot/current/bot/main.mjs"' ||
+ssh -nT -o BatchMode=yes -o ConnectTimeout=10 "$host" 'test -x "$HOME/researcher-bot/bin/node" && test -f "$HOME/researcher-bot/current/bot/main.mjs"' ||
   { echo "Не удалось открыть сервер или найти установленного бота."; exit 1; }
 echo "Ресерчер · личный бот"
 echo "Используйте новый токен BotFather. Не вводите токен семейного бота."
@@ -19,9 +19,10 @@ read -r -p "ID доверенного канала (Enter — только ли�
 printf '%s\n%s\n%s\n' "$token" "$key" "$channel" |
   ssh -T -o BatchMode=yes "$host" 'set -e
     cd "$HOME/researcher-bot/current"
-    ../bin/node bot/main.mjs setup
+    "$HOME/researcher-bot/bin/node" bot/main.mjs setup
     systemctl --user enable researcher-bot.service
     systemctl --user restart researcher-bot.service
     systemctl --user is-active researcher-bot.service'
 unset token key
 echo "Готово. Для первой привязки откройте ссылку выше. Закройте это окно после подключения."
+if [[ -t 0 ]]; then read -r -p "Нажмите Enter после подключения. " finished; fi
