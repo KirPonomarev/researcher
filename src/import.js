@@ -77,11 +77,12 @@ async function pageImage(page) {
 }
 
 async function needsOcr(page, text, ops) {
-  if ([...text.matchAll(/[\p{L}\p{N}]/gu)].length >= 12) return false;
+  if (text.replace(/[^\p{L}\p{N}]/gu, '').length >= 12) return false;
   const { fnArray } = await page.getOperatorList();
   if (!text && fnArray.length > 0) return true;
   return fnArray.some(operation => operation === ops.paintImageXObject ||
-    operation === ops.paintInlineImageXObject || operation === ops.paintImageXObjectRepeat);
+    operation === ops.paintInlineImageXObject || operation === ops.paintImageXObjectRepeat ||
+    operation === ops.paintInlineImageXObjectGroup || operation === ops.paintImageMaskXObject);
 }
 
 async function pdfPages(bytes, onProgress) {
@@ -102,8 +103,8 @@ async function pdfPages(bytes, onProgress) {
     let length = 0;
     for (let i = 1; i <= pdf.numPages; i++) {
       const page = await pdf.getPage(i);
-      const content = await page.getTextContent();
       try {
+        const content = await page.getTextContent();
         let text = content.items.map(item => 'str' in item ? item.str + (item.hasEOL ? '\n' : ' ') : '').join('').trim();
         let method;
         if (await needsOcr(page, text, OPS)) {
