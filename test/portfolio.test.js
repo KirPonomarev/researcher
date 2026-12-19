@@ -20,11 +20,12 @@ const quote = 'В этом году музей откроется первого
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(),'researcher-guests-'));
   const directory = join(root,'guests');
-  const sent = [], documents = [], calls = [], menus = [];
+  const sent = [], documents = [], calls = [], menus = [], edits = [];
   let id = 1000, now = Date.parse('2026-01-02T09:05:00Z'), p;
   const tg = {
     async setCommands(to,commands) { menus.push({to,commands}); },
     async send(to,body,buttons) { sent.push({to,body,buttons,id:++id}); return {message_id:id}; },
+    async edit(to,id,body,buttons) { edits.push({to,id,body,buttons}); },
     async prompt(to,body) { return this.send(to,body); },
     async ack() {},
     async download() { return Buffer.from('voice'); },
@@ -56,11 +57,11 @@ function fixture(t) {
     from:from(who), chat:{id:who,type:'private'}, message_id:id,text,...extra
   }});
   const command = (...args) => p.accept(message(...args));
-  const click = (who,data) => p.accept({update_id:++id,callback_query:{data,id:String(id),
-    from:from(who), message:{message_id:id, chat:{id:who,type:'private'}}}});
+  const click = (who,data,mid) => p.accept({update_id:++id,callback_query:{data,id:String(id),
+    from:from(who), message:{message_id:mid ?? id, chat:{id:who,type:'private'}}}});
   const work = () => p.next('work',signal);
   const deliver = () => p.next('delivery',signal);
-  return { p,tg,ds,sent,documents,calls,menus,restart,command,click,work,deliver,message,
+  return { p,tg,ds,sent,documents,edits,calls,menus,restart,command,click,work,deliver,message,
     join:async who => { p.setEnabled(true); await command(who,invite); },
     advance:ms => { now += ms; } };
 }
@@ -83,11 +84,15 @@ test('Вход доступен только человеку по ссылке 
   assert.ok(menus[0].commands.some(c => c.command === 'stats'));
   assert.ok(menus[1].commands.every(c => c.command !== 'stats'));
   assert.match(sent.at(-1).body,/2026-01-09 09:05 UTC/);
-  assert.equal(sent.at(-1).buttons.flat().length,4);
+  assert.equal(sent.at(-1).buttons,undefined);
+  assert.match(sent.at(-1).body,/5, 10, 15 или 30/);
+  assert.match(sent.at(-1).body,/сверяю цитаты/);
   await click(guest,'admin:close');
   await command(guest,'/close');
   assert.equal(p.visitors.enabled,true);
   await command(owner,invite);
+  assert.equal(sent.at(-1).buttons,undefined);
+  await command(owner,'/portfolio');
   assert.match(sent.at(-1).body,/TestBot\?start=portfolio/);
   assert.equal(p.visitors.byChat(owner),undefined);
   p.state.set('owner',null);
@@ -138,12 +143,19 @@ test('Два гостя и владелец видят только свои з�
   await f.work(); await f.work(); await f.deliver(); await f.deliver();
   const report = f.sent.find(m => m.to === guest && m.body.includes('Архив первого'));
   assert.ok(report);
-  const file = report.buttons[1][0].callback_data;
+  const read = report.buttons[1][0].callback_data;
+  await f.click(other,read,report.id);
+  assert.equal(f.edits.length,0);
+  await f.click(guest,read,report.id);
+  assert.equal(f.edits.at(-1).to,guest);
+  assert.equal(f.edits.at(-1).id,report.id);
+  assert.equal(f.documents.length,0);
+  const file = f.edits.at(-1).buttons.flat().find(b=>b.text === 'Скачать TXT').callback_data;
   for (const id of [owner,other]) {
     await f.click(id,file);
     assert.match(f.sent.at(-1).body,/недоступно/);
   }
-  await f.click(guest,file);
+  await f.click(guest,file,report.id);
   assert.equal(f.documents.length,1);
   assert.equal(f.documents[0].to,guest);
   assert.ok(f.documents[0].body.includes(quote));
@@ -163,7 +175,8 @@ test('Два гостя и владелец видят только свои з�
 test('Учёт запросов устойчив к повторам Telegram, голосу и тикам наблюдения. В статистике нет содержания',async t => {
   const f = fixture(t);
   await f.join(guest);
-  await f.click(guest,'ask:watch');
+  await f.command(guest,'/watch');
+  await f.click(guest,'period:30');
   const update = f.message(guest,undefined,{voice:{file_id:'audio',duration:2},reply_to_message:{message_id:f.sent.at(-1).id}});
   f.tg.poll = async () => [update];
   await pollBatch(f.p,signal);

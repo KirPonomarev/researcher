@@ -27,9 +27,10 @@ export class Portfolio {
 
   async syncMenu() {
     const owner = this.state.get('owner');
-    if (!owner || this.state.get('portfolio-menu') === owner) return;
+    if (!owner || (this.state.get('portfolio-menu') === owner && this.state.get('menu-reading') === 1)) return;
     await this.tg.setCommands(owner,ownerMenu);
     this.state.set('portfolio-menu',owner);
+    this.state.set('menu-reading',1);
   }
   setEnabled(value) {
     this.visitors.enabled = value;
@@ -80,7 +81,7 @@ export class Portfolio {
       }
       if (!cb && text.startsWith('/')) {
         const cmd = text.slice(1).replace(/^([a-z]+)@\w+/i,'$1');
-        if (await administer(this,cmd === 'start portfolio' ? 'portfolio' : cmd)) return;
+        if (await administer(this,cmd)) return;
       }
       return this.editor.accept(update);
     }
@@ -141,7 +142,7 @@ export class Portfolio {
       if (state.get('owner') !== chat) throw new Error('Wrong workspace');
       const transport = this.guestTelegram(controller.signal);
       const tg = {};
-      for (const method of ['send','prompt','setCommands','document','ack','download']) {
+      for (const method of ['send','edit','prompt','setCommands','document','ack','download']) {
         tg[method] = async (...args) => {
           if (!allowed() || (!['ack','download'].includes(method) && args[0] !== chat)) {
             controller.abort();

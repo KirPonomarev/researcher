@@ -31,6 +31,7 @@ const finalPrompt = 'Составь редакционную сводку. Со�
   'Каждый фактический вывод снабди дословной цитатой из text (минимум 12 символов, на языке источника) и номером id. ' +
   'Не приписывай причины корреляциям. Не пиши ссылки в тексте. Для наблюдения сравни с предыдущей версией. ' +
   'Если изменились только формулировки, источники перепечатали старый факт или нет новых доказательств, changed=false. ' +
+  'В summary дай прямой ответ и главное ограничение в 2–3 коротких предложениях. Подробности вынеси в claims и gaps. ' +
   'Верни {"summary":"краткий вывод и границы","claims":[{"claim":"проверяемый факт","id":1,"quote":"точная цитата"}],' +
   '"gaps":["что не установлено"],"changed":true,"delta":"что изменилось"}.';
 
@@ -132,7 +133,7 @@ export async function research({ query, kind, prior, previous, ds, signal, memo,
   return { ...meta, ...report, reviews, changed, seen:[...new Set([...known, ...fingerprints])] };
 }
 
-export function formatReport(result, full = false) {
+export function formatReport(result, full = false, { inline = false } = {}) {
   if (result.chat) return 'Диалог без веб-проверки\n\n' + result.summary;
   const lines = [result.question, '', result.summary];
   if (result.delta && result.changed) lines.push('', 'Изменения', result.delta);
@@ -145,7 +146,11 @@ export function formatReport(result, full = false) {
       number:citations.size + 1, label:c.title + (c.date ? ' · ' + c.date.slice(0,10) : '')
     });
     lines.push('[' + citations.get(url).number + '] ' + c.claim);
-    if (full) lines.push('«' + c.quote + '»', 'SHA-256 нормализованного текста · ' + c.digest, '');
+    if (full) {
+      lines.push('«' + c.quote + '»');
+      if (!inline) lines.push('SHA-256 нормализованного текста · ' + c.digest);
+      lines.push('');
+    }
   }
   if (citations.size) lines.push('', 'Источники');
   for (const [url, source] of citations) lines.push('[' + source.number + '] ' + source.label, url);

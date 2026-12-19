@@ -1,5 +1,7 @@
 import { sha } from '../scripts/workspace-primitives.mjs';
 import { research, formatReport } from './research.mjs';
+import { welcome, intervalPicker, periods } from './guide.mjs';
+import { reading, requestedPage, summary } from './reading.mjs';
 import { splitVoice, ServiceError } from './transport.mjs';
 
 const commands = {
@@ -12,12 +14,12 @@ const prompts = {
   search:'Какие материалы найти?',
   research:'Какую гипотезу разобрать?',
   chat:'Что обсудим без веб-поиска?',
-  watch:'За какой темой следить? После ответа я буду проверять её каждые 30 минут до остановки. На каждую проверку расходуется баланс DeepSeek.',
+  watch:'За какой темой следить?',
   stop:'Укажите номер задания из /history.'
 };
 export const menu = Object.entries({
   check:'Проверить факт', search:'Найти первоисточники', research:'Разобрать гипотезу и возражения',
-  chat:'Задать вопрос без веб-поиска', watch:'Следить за темой каждые 30 минут',
+  chat:'Задать вопрос без веб-поиска', watch:'Выбрать интервал наблюдения',
   watches:'Показать активные темы', history:'Открыть последние отчёты', stop:'Остановить задачу по номеру',
   help:'Как пользоваться ботом', forget:'Запросить удаление истории'
 }).map(([command,description]) => ({ command, description }));
@@ -25,30 +27,70 @@ const help = [
   'Ресерчер',
   'Напишите вопрос или отправьте голосовое. Чтобы выбрать режим, откройте меню и ответьте на мой вопрос.',
   '/check — проверить утверждение\n/search — найти материалы\n/research — углублённый разбор\n/chat — диалог без поиска',
-  '/watch — следить каждые 30 минут\n/watches — активные темы\n/history — последние задания\n/stop номер — остановить\n/forget — удалить историю и остановить задачи',
+  '/watch — выбрать интервал наблюдения\n/watches — активные темы\n/history — последние задания\n/stop номер — остановить\n/forget — удалить историю и остановить задачи',
+  '«Полный отчёт» раскрывает ответ здесь же. Можно ответить на сводку текстом или голосом «Покажи подробнее», «Дальше» или «Сверни».',
   'Для продолжения ответьте на сводку. Текст, аудио и запросы отправляются в DeepSeek. Не передавайте конфиденциальные данные.'
 ].join('\n\n');
 const button = (text, callback_data) => ({ text, callback_data });
-const choices = [[button('Проверить факт','ask:check'),button('Исследовать','ask:research')],
-  [button('Найти источники','ask:search'),button('Следить за темой','ask:watch')]];
 const context = report => report && ({ question:report.question, summary:report.summary, claims:report.claims });
 const messageKey = (room, message) => 'reply/' + sha(room + '/' + message);
 const link = (id, version) => id + ':' + version;
-const rows = (id, version, watching) => {
-  const key = link(id, version);
-  return [[button('Углубить', 'deep:' + key), button('Оспорить', 'challenge:' + key)],
-    [button('Полный отчёт', 'report:' + key),
-      watching ? button('Остановить', 'cancel:' + key) : button('Следить · 30 мин', 'watch:' + key)]];
-};
-
 export class Editor {
   constructor({ state, tg, ds, pairingHash, channel, ffmpeg, guest }) {
     Object.assign(this, { state, tg, ds, pairingHash, channel, ffmpeg, guest });
   }
 
-  async ask(owner, cmd) {
-    const asked = await this.tg.prompt(owner, prompts[cmd]);
-    this.state.set(messageKey(owner, asked.message_id), { prompt:cmd, until:this.state.clock() + 15 * 60_000 });
+  async ask(owner, cmd, minutes) {
+    const asked = await this.tg.prompt(owner, prompts[cmd] + (minutes ? ' Интервал · ' + minutes + ' мин.' : ''));
+    this.state.set(messageKey(owner, asked.message_id), { prompt:cmd, minutes, until:this.state.clock() + 15 * 60_000 });
+  }
+
+  async history(cmd, messageId) {
+    const s = this.state;
+    const owner = s.get('owner');
+    const jobs = s.recent(cmd === 'watches');
+    const available = [];
+    const keyboard = jobs.map(job => {
+      const name = (job.result?.question ?? job.spec.query ?? 'Голосовое').slice(0, 34);
+      const line = [];
+      if (job.result) {
+        const key = link(job.id, s.latest(job.id));
+        available.push(key);
+        line.push(button(name, 'open:' + key));
+      }
+      if (['ready','running'].includes(job.state)) line.push(button('Стоп · ' + job.id.slice(0,6), 'cancel:' + link(job.id,0)));
+      if (job.state === 'failed') line.push(button('Повторить · ' + job.id.slice(0,6), 'retry:' + link(job.id,0)));
+      if (s.db.selectValue("SELECT 1 FROM outbox WHERE job=? AND state='failed'", [job.id])) {
+        line.push(button('Доставить', 'redeliver:' + link(job.id,0)));
+      }
+      return line;
+    }).filter(line => line.length);
+    const states = { ready:'ожидает', running:'в работе', done:'готово', failed:'ошибка', cancelled:'остановлено' };
+    const text = jobs.map(j => j.id.slice(0,6) + ' · ' + states[j.state] +
+      (j.spec.kind === 'watch' ? ' · ' + j.spec.interval / 60_000 + ' мин' : '') + ' · ' +
+      (j.result?.question ?? j.spec.query ?? 'Голосовое').slice(0,90)).join('\n') || 'Заданий пока нет.';
+    if (messageId) await this.tg.edit(owner,messageId,text,keyboard);
+    else messageId = (await this.tg.send(owner,text,keyboard)).message_id;
+    s.set(messageKey(owner,messageId),{ list:cmd, available });
+  }
+
+  async show(messageId, ref, page) {
+    const s = this.state;
+    const owner = s.get('owner');
+    const job = s.job(ref.id);
+    const report = job && s.report(ref.id,ref.version);
+    if (!report) return this.tg.send(owner,'Эта версия отчёта недоступна. Проверьте /history.');
+    const watching = job.spec.kind === 'watch' && ['ready','running'].includes(job.state);
+    const view = reading(report,{ ...ref, watching, page });
+    if (!view) return;
+    if (messageId) {
+      try { await this.tg.edit(owner,messageId,view.text,view.buttons); }
+      catch (error) {
+        if (!(error instanceof ServiceError) || !error.permanent) throw error;
+        return this.tg.send(owner,'Не удалось обновить сообщение. Откройте отчёт через /history.');
+      }
+    } else messageId = (await this.tg.send(owner,view.text,view.buttons)).message_id;
+    if (s.job(ref.id)) s.set(messageKey(owner,messageId),{...ref,page});
   }
 
   async accept(update) {
@@ -65,7 +107,7 @@ export class Editor {
       if (!cb && personal && /^\/start [a-f0-9]{48}$/.test(text) && sha(text.slice(7)) === this.pairingHash) {
         s.set('owner', chat.id);
         await this.tg.setCommands(chat.id, menu).catch(() => console.warn('Telegram · меню недоступно'));
-        await this.tg.send(chat.id, help);
+        await this.tg.send(chat.id, welcome());
       }
       return;
     }
@@ -75,24 +117,53 @@ export class Editor {
     const send = (body, buttons) => this.tg.send(owner, body, buttons);
     if (cb) {
       await this.tg.ack(cb.id).catch(() => {});
+      const mid = message.message_id;
+      const ref = mid && s.get(messageKey(owner,mid));
       const ask = /^ask:(check|research|search|watch)$/.exec(cb.data);
-      if (ask) return this.ask(owner,ask[1]);
-      const match = /^(report|deep|challenge|watch|cancel|retry|redeliver):([a-f0-9]{20}):(\d{1,9})$/.exec(cb.data);
+      if (ask) {
+        if (ask[1] !== 'watch') return this.ask(owner,ask[1]);
+        const picker = intervalPicker();
+        return send(picker.text,picker.buttons);
+      }
+      if (ref?.list && cb.data === 'back:' + ref.list) return this.history(ref.list,mid);
+      const period = /^period:(5|10|15|30)(?::([a-f0-9]{20}):(\d{1,9}))?$/.exec(cb.data);
+      if (period && !period[2]) return this.ask(owner,'watch',Number(period[1]));
+      const nav = /^read:([a-f0-9]{20}):(\d{1,9}):(\d{1,7})$/.exec(cb.data);
+      if (nav) {
+        if (ref?.id !== nav[1] || ref.version !== Number(nav[2])) return send('Этот отчёт недоступен. Проверьте /history.');
+        return this.show(mid,ref,Number(nav[3]));
+      }
+      const match = period ?? /^(open|report|txt|deep|challenge|watch|cancel|retry|redeliver):([a-f0-9]{20}):(\d{1,9})$/.exec(cb.data);
       if (!match) return;
       const [, action, id, revision] = match;
+      const version = Number(revision);
       const job = s.job(id);
       if (!job) return send('Задание недоступно.');
       if (['cancel','retry','redeliver'].includes(action)) return this.control(job, action);
-      const prior = s.report(id, Number(revision));
+      const bound = ref?.id === id && ref.version === version;
+      if (action === 'open') {
+        if (!ref?.available?.includes(link(id,version))) return;
+        return this.show(mid,{id,version,list:ref.list},0);
+      }
+      // Older reports and history lists used the same callback for downloading TXT.
+      if (action === 'report') return this.show(bound ? mid : undefined,{id,version},1);
+      if (!bound) return send('Этот отчёт недоступен. Проверьте /history.');
+      const prior = s.report(id,version);
       if (!prior) return send('Эта версия отчёта недоступна.');
-      if (action === 'report') return this.tg.document(owner, formatReport(prior, true));
-      const next = key;
-      if (action === 'watch') {
+      if (action === 'txt') return this.tg.document(owner,formatReport(prior,true));
+      if (action === 'watch' || period) {
         const existing = s.db.selectObjects("SELECT * FROM jobs WHERE priority=0 AND state IN ('ready','running')")
           .some(row => s.parseJob(row).spec.query === prior.question);
         if (existing) return send('За этой темой уже ведётся наблюдение. См. /watches.');
+        if (!period) {
+          const picker = intervalPicker(':' + link(id,version));
+          picker.buttons.push([button('К сводке','read:' + link(id,version) + ':0')]);
+          return this.tg.edit(owner,mid,picker.text,picker.buttons);
+        }
+        await this.enqueue(key,{ kind:'watch', query:prior.question, minutes:Number(period[1]) },prior);
+        return this.show(mid,ref,0);
       }
-      return this.enqueue(next, { kind:action, query:prior.question, prior:context(prior) });
+      return this.enqueue(key, { kind:action, query:prior.question, prior:context(prior) });
     }
     const parts = text.match(/^\/([a-z]+)(?:@[\w]+)?(?:\s+([\s\S]*))?$/i);
     const reply = message.reply_to_message?.message_id;
@@ -103,41 +174,24 @@ export class Editor {
     if (!parts && prev?.prompt && s.clock() > prev.until) return send('Выберите команду в меню ещё раз.');
     if (personal && Object.hasOwn(prompts,cmd) && !query && !message.voice) {
       // Bind the mode to a reply, never to the next unrelated message.
+      if (cmd === 'watch') {
+        const picker = intervalPicker();
+        return send(picker.text,picker.buttons);
+      }
       return this.ask(owner,cmd);
     }
-    if (cmd === 'start' && this.guest) {
-      await this.tg.setCommands(owner,menu).catch(() => console.warn('Telegram · меню гостя недоступно'));
-      return send(['Ресерчер', 'Редакционная исследовательская система', '',
-        'Задайте вопрос текстом или голосом. Я найду источники, сопоставлю факты и отмечу, что пока не удалось проверить.',
-        '', 'Доступ на 7 дней, до ' + this.guest.deadline + '.',
-        'Запросы и аудио обрабатывает DeepSeek. Не отправляйте конфиденциальные данные.',
-        'Владелец видит имя и статистику использования. Удалить историю на сервере можно через /forget.'].join('\n'),choices);
+    if (cmd === 'start') {
+      if (this.guest) await this.tg.setCommands(owner,menu).catch(() => console.warn('Telegram · меню гостя недоступно'));
+      return send(welcome(this.guest));
     }
-    if (cmd === 'start' || cmd === 'help') return send(help + (this.guest ? '\n\nДоступ до ' + this.guest.deadline : ''),choices);
+    if (cmd === 'help') return send(help + (this.guest ? '\n\nДоступ до ' + this.guest.deadline : ''));
     if (cmd === 'forget') {
       if (query !== 'ПОДТВЕРЖДАЮ') return send('Удалить задания, подписки и отчёты с VPS? Отправьте /forget ПОДТВЕРЖДАЮ. В Telegram сообщения сохранятся.');
       this.active?.controller.abort();
       s.erase();
       return send('Локальные задания и история удалены.');
     }
-    if (cmd === 'history' || cmd === 'watches') {
-      const jobs = s.recent(cmd === 'watches');
-      if (!jobs.length) return send('Заданий пока нет.');
-      const keyboard = jobs.map(job => {
-        const name = (job.result?.question ?? job.spec.query ?? 'Голосовое').slice(0, 34);
-        const line = [];
-        if (job.result) line.push(button(name, 'report:' + link(job.id, s.latest(job.id))));
-        if (['ready','running'].includes(job.state)) line.push(button('Стоп · ' + job.id.slice(0,6), 'cancel:' + link(job.id,0)));
-        if (job.state === 'failed') line.push(button('Повторить · ' + job.id.slice(0,6), 'retry:' + link(job.id,0)));
-        if (s.db.selectValue("SELECT 1 FROM outbox WHERE job=? AND state='failed'", [job.id])) {
-          line.push(button('Доставить', 'redeliver:' + link(job.id,0)));
-        }
-        return line;
-      }).filter(line => line.length);
-      const states = { ready:'ожидает', running:'в работе', done:'готово', failed:'ошибка', cancelled:'остановлено' };
-      return send(jobs.map(j => j.id.slice(0,6) + ' · ' + states[j.state] + ' · ' +
-        (j.result?.question ?? j.spec.query ?? 'Голосовое').slice(0,90)).join('\n'), keyboard);
-    }
+    if (cmd === 'history' || cmd === 'watches') return this.history(cmd);
     if (cmd === 'stop') {
       const ids = /^[a-f0-9]{6,20}$/i.test(query) ? s.db.selectObjects('SELECT id FROM jobs WHERE id LIKE ?', [query + '%']) : [];
       if (ids.length !== 1) return send('Укажите номер задания из /history.');
@@ -146,23 +200,36 @@ export class Editor {
     if (cmd && !['chat','search','research','check','watch'].includes(cmd)) return send(help);
     if (!query && !message.voice) return send('Добавьте вопрос после команды или пришлите голосовое.');
     if (message.voice?.file_size > 20 * 1024 * 1024) return send('Файл больше 20 МБ. Пришлите запись частями.');
+    if (!parts && prev?.id && query) {
+      const page = requestedPage(query,prev.page);
+      if (page !== undefined) return this.show(reply,prev,page);
+    }
     const prior = prev?.id && context(s.report(prev.id, prev.version));
     const voice = message.voice && { file:message.voice.file_id, seconds:message.voice.duration };
-    return this.enqueue(key, { kind:cmd === 'research' ? 'deep' : cmd ?? 'auto', query:query || undefined, voice, prior });
+    const watch = parts && cmd === 'watch' && /^(5|10|15|30)\s+(?:мин(?:ут)?\s+)?(.+)$/is.exec(query);
+    if (parts && cmd === 'watch' && !watch && /^\d+\s+мин(ут)?\s+/i.test(query)) return send('Выберите 5, 10, 15 или 30 минут через /watch.');
+    const minutes = watch ? Number(watch[1]) : !parts ? prev?.minutes : undefined;
+    const target = !parts && voice && prev?.id ? { reply, id:prev.id,version:prev.version } : undefined;
+    return this.enqueue(key, { kind:cmd === 'research' ? 'deep' : cmd ?? 'auto',
+      query:watch ? watch[2] : query || undefined, voice, prior, minutes, target });
   }
 
-  async enqueue(id, task) {
+  async enqueue(id, task, baseline) {
     const existing = this.state.job(id);
     if (existing) {
-      this.guest?.record(id,existing.spec,existing.created);
+      if (!existing.spec.target) this.guest?.record(id,existing.spec,existing.created);
       return;
     }
     if (this.guest && !this.guest.allowed()) return;
-    const spec = { version:1, profile:'open', ...task, interval:task.kind === 'watch' ? 1800000 : 0 };
-    this.state.create(id, spec);
+    const { minutes = 30, ...input } = task;
+    if (input.kind === 'watch' && !periods.includes(minutes)) return;
+    const spec = { version:1, profile:'open', ...input, interval:task.kind === 'watch' ? minutes*60_000 : 0 };
+    if (baseline) this.state.follow(id,spec,baseline);
+    else this.state.create(id, spec);
+    if (spec.target) return;
     this.guest?.record(id,spec,this.state.clock());
     await this.tg.send(this.state.get('owner'), '№ ' + id.slice(0,6) + ' · ' + commands[task.kind] +
-      (task.kind === 'watch' ? ' · каждые 30 минут до остановки' : ' · принято'),
+      (task.kind === 'watch' ? ' · каждые ' + minutes + ' минут до остановки' : ' · принято'),
       [[button('Остановить', 'cancel:' + link(id,0))]]);
   }
 
@@ -199,14 +266,26 @@ export class Editor {
         if (this.guest && !this.guest.allowed()) controller.abort();
         return checkpoint(name,run);
       };
-      let query = spec.query;
-      if (spec.voice) {
+      const following = spec.kind === 'watch' && job.result;
+      let query = spec.voice && following ? job.result.question : spec.query;
+      if (spec.voice && !following) {
         const audio = await this.tg.download(spec.voice.file, signal);
         const parts = [];
         for await (const chunk of splitVoice(audio, spec.voice.seconds, signal, this.ffmpeg)) {
           parts.push(await memo('asr/' + parts.length, () => this.ds.asr(chunk, signal)));
         }
         query = parts.join(' ');
+        if (spec.target) {
+          const { reply, id, version } = spec.target;
+          const ref = this.state.get(messageKey(this.state.get('owner'),reply));
+          const page = requestedPage(query,ref?.page);
+          if (page !== undefined) {
+            if (ref?.id === id && ref.version === version) await this.show(reply,ref,page);
+            this.state.finishReading(job);
+            return;
+          }
+          this.guest?.record(job.id,spec,job.created);
+        }
       }
       // Check the final text as well as incoming messages. A voice transcript
       // or a follow-up based on a report may also include arbitrary URLs.
@@ -220,9 +299,8 @@ export class Editor {
       signal.throwIfAborted();
       const quiet = watch && job.result && !report.changed;
       const result = quiet ? { ...job.result, signature:report.signature } : report;
-      const notice = !watch && report.suggestWatch ? '\n\nДля регулярной проверки нажмите «Следить · 30 мин».' : '';
       this.state.finish(job, { result, again:watch,
-        reply:quiet ? null : formatReport(report) + notice, note:quiet ? 'Без изменений' : 'Сводка готова' });
+        reply:quiet ? null : summary(report), note:quiet ? 'Без изменений' : 'Сводка готова' });
     } catch (error) {
       if (signal.aborted) return;
       this.state.failed('jobs', job, error.permanent, error.delay);
@@ -241,11 +319,10 @@ export class Editor {
       if (!Number.isInteger(version)) { await this.tg.send(owner, body); return; }
       const report = this.state.report(job, version);
       if (!report || !owner) throw new ServiceError('Отчёт', 'нет доступа', true);
-      const buttons = rows(job, version, this.state.job(job).spec.kind === 'watch');
-      const summary = body.length <= 4000 ? body : body.slice(0,3500).replace(/[\uD800-\uDBFF]$/, '') +
-        '\n\nПродолжение доступно по кнопке «Полный отчёт».';
-      const sent = await this.tg.send(owner, summary, buttons);
-      if (this.state.job(job)) this.state.set(messageKey(owner, sent.message_id), { id:job, version });
+      const watching = this.state.job(job).spec.kind === 'watch';
+      const view = reading(report,{ id:job,version,watching });
+      const sent = await this.tg.send(owner,view.text,view.buttons);
+      if (this.state.job(job)) this.state.set(messageKey(owner, sent.message_id), { id:job, version,page:0 });
     });
   }
 }

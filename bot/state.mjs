@@ -45,9 +45,32 @@ export class BotState extends DeskQueue {
     return row && this.parseJob(row);
   }
   recent(watches = false) {
-    const rows = this.db.selectObjects(`SELECT * FROM jobs ${watches ? "WHERE priority=0 AND state IN ('ready','running')" : ''}
+    const rows = this.db.selectObjects(`SELECT * FROM jobs ${watches ? "WHERE priority=0 AND state IN ('ready','running')" : "WHERE state!='done' OR result IS NOT NULL"}
       ORDER BY rowid DESC LIMIT 10`);
     return rows.map(row => this.parseJob(row));
+  }
+  // An existing report is the baseline. Do not spend another search or emit
+  // a duplicate notification just because the user started watching it.
+  follow(id, spec, report) {
+    if (spec.kind !== 'watch' || !Number.isSafeInteger(spec.interval) || spec.interval <= 0) throw new Error('Bad interval');
+    this.db.transaction(() => {
+      const now = this.clock();
+      const body = JSON.stringify(report);
+      this.write(`INSERT INTO jobs(id,spec,priority,state,due,created,cursor,result)
+        VALUES(?,?,0,'ready',?,?,1,?)`,id,this.codec.encode('spec/' + id,JSON.stringify(spec)),
+        now + spec.interval,now,this.codec.encode('result/' + id,body));
+      this.write('INSERT INTO reports VALUES(?,?,?)',id,0,this.codec.encode('report/' + id + '/0',body));
+      this.event(id,'Наблюдение с текущего выпуска');
+    });
+  }
+  // Voice navigation needs durable ASR intake, but does not create a report.
+  finishReading(job) {
+    this.db.transaction(() => {
+      if (!this.owns('jobs',job)) return;
+      this.write("UPDATE jobs SET state='done',token=NULL,due=? WHERE id=?",this.clock(),job.id);
+      this.clearSteps(job.id,job.cursor);
+      this.event(job.id,'Просмотр отчёта');
+    });
   }
   checkpoint(job, signal) {
     return async (step, run) => {

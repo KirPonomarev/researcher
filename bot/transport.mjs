@@ -12,7 +12,7 @@ export class ServiceError extends Error {
   }
 }
 
-async function request(fetcher, service, url, body, { key, signal, timeout, binary, delivery } = {}) {
+async function request(fetcher, service, url, body, { key, signal, timeout, binary, delivery, edit } = {}) {
   const headers = {};
   if (key) headers.Authorization = 'Bearer ' + key;
   if (body && !(body instanceof FormData)) {
@@ -24,6 +24,10 @@ async function request(fetcher, service, url, body, { key, signal, timeout, bina
     const response = await fetcher(url, { method:body ? 'POST' : 'GET', body, headers, redirect:'error',
       signal:signal ? AbortSignal.any([deadline, signal]) : deadline });
     if (!response.ok) {
+      if (edit && response.status === 400) {
+        const info = await response.json().catch(() => null);
+        if (/message is not modified/i.test(info?.description)) return { ok:true,result:true };
+      }
       const rate = response.status === 429;
       const seconds = rate ? (await response.json().catch(() => null))?.parameters?.retry_after : 0;
       throw new ServiceError(service, response.status, !rate && response.status < 500,
@@ -50,7 +54,7 @@ export function telegram(token, fetcher = fetch, session) {
   const call = async (method, body = {}, signal) => {
     if (session) signal = signal ? AbortSignal.any([signal,session]) : session;
     const data = await request(fetcher, 'Telegram', 'https://api.telegram.org/bot' + token + '/' + method, body,
-      { signal, delivery:['sendMessage','sendDocument'].includes(method) });
+      { signal, delivery:['sendMessage','sendDocument'].includes(method), edit:method === 'editMessageText' });
     if (data?.ok !== true) throw new ServiceError('Telegram', 'неверный ответ', true);
     return data.result;
   };
@@ -63,6 +67,10 @@ export function telegram(token, fetcher = fetch, session) {
     ack:id => call('answerCallbackQuery', { callback_query_id:id }),
     setCommands:(chat_id, commands) => call('setMyCommands', { scope:{ type:'chat', chat_id }, commands }),
     prompt:(chat_id, text) => call('sendMessage', { chat_id, text, reply_markup:{ force_reply:true } }),
+    edit:(chat_id, message_id, text, buttons) => call('editMessageText', {
+      chat_id, message_id, text, link_preview_options:{ is_disabled:true },
+      reply_markup:{ inline_keyboard:buttons }
+    }),
     send:(chat_id, text, buttons = []) => call('sendMessage', {
       chat_id, text, link_preview_options:{ is_disabled:true },
       ...(buttons.length ? { reply_markup:{ inline_keyboard:buttons } } : {})

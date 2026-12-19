@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sha } from '../scripts/workspace-primitives.mjs';
 import { Editor } from '../bot/editor.mjs';
+import { pages, reading, requestedPage } from '../bot/reading.mjs';
 import { formatReport } from '../bot/research.mjs';
 import { BotState, box } from '../bot/state.mjs';
 import { telegram, deepseek, splitVoice, ServiceError } from '../bot/transport.mjs';
@@ -51,15 +52,15 @@ const chat = { id:123, type:'private' };
 function message(text, id = 1, props = {}) {
   return { update_id:id, message:{ text, message_id:id, from:{ id:123 }, chat, ...props } };
 }
-function callback(data, id = 99) {
-  return { update_id:id, callback_query:{ data, id:String(id), from:{ id:123 }, message:{ chat } } };
+function callback(data, id = 99, message_id = 1) {
+  return { update_id:id, callback_query:{ data, id:String(id), from:{ id:123 }, message:{ chat, message_id } } };
 }
 
 function fixture(t, options = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'editor-test-'));
   const file = join(directory, 'test.sqlite');
   let now = 1_800_000_000_000;
-  const sent = [], calls = [], docs = [];
+  const sent = [], calls = [], docs = [], edits = [];
   let counter = 700;
   const tg = {
     async setCommands(owner, commands) {
@@ -71,6 +72,10 @@ function fixture(t, options = {}) {
       assert.equal(owner, 123);
       sent.push({ body, buttons, id:++counter });
       return { message_id:counter };
+    },
+    async edit(owner,id,body,buttons) {
+      assert.equal(owner,123);
+      edits.push({ id, body, buttons });
     },
     async ack() {},
     async download() { return Buffer.from('audio'); },
@@ -96,7 +101,7 @@ function fixture(t, options = {}) {
   let bot = open();
   if (!options.unpaired) bot.state.set('owner',123);
   t.after(() => { bot.state.db.close(); rmSync(directory,{ recursive:true, force:true }); });
-  return { bot, sent, calls, page, docs, file, advance(ms) { now += ms; },
+  return { bot, sent, calls, page, docs, edits, file, advance(ms) { now += ms; },
     restart() { bot.state.db.close(); return bot = open(); } };
 }
 
@@ -131,6 +136,8 @@ test('Меню относится только к личному чату, за�
 test('Выбор режима сохраняется для ответа голосом после рестарта, посторонний текст не создаёт подписку', async t => {
   const { bot, sent, advance, restart } = fixture(t);
   await bot.accept(message('/watch'));
+  assert.deepEqual(sent.at(-1).buttons.flat().map(b=>b.text),['5 мин','10 мин','15 мин','30 мин']);
+  await bot.accept(callback(sent.at(-1).buttons[0][1].callback_data));
   const reply_to_message = { message_id:sent.at(-1).id };
   assert.equal(bot.state.recent().length,0);
   const next = restart();
@@ -139,6 +146,7 @@ test('Выбор режима сохраняется для ответа гол�
   await next.accept(message(undefined,3,{ reply_to_message, voice:{ file_id:'clip',duration:12 } }));
   assert.equal(next.state.recent()[0].spec.kind,'watch');
   assert.equal(next.state.recent()[0].spec.voice.file,'clip');
+  assert.equal(next.state.recent()[0].spec.interval,600_000);
   await next.accept(message('/search Другая тема',4,{ reply_to_message }));
   assert.equal(next.state.recent()[0].spec.kind,'search');
   advance(16 * 60_000);
@@ -166,7 +174,7 @@ test('Список источников связывает два тезиса �
 });
 
 test('Polling · повтор пакета, голос, продолжение диалога и отчёт с проверенной цитатой', async t => {
-  const { bot, sent, docs, calls, restart } = fixture(t);
+  const { bot, sent, docs, edits, calls, restart } = fixture(t);
   const poll = [];
   const voice = message(undefined, 20, { voice:{ file_id:'token', duration:12 } });
   bot.tg.poll = async offset => { poll.push(offset); return [voice]; };
@@ -180,10 +188,20 @@ test('Polling · повтор пакета, голос, продолжение �
   assert.equal(next.state.recent().length,1);
   assert.equal(calls[0].input.query,'Голосовой вопрос');
   const reply = sent.at(-1);
-  assert.match(reply.body,/https:\/\/example.org\/article/);
+  assert.match(reply.body,/Источников · 1/);
+  assert.deepEqual(reply.buttons.flat().map(b=>b.text),['Углубить','Оспорить','Полный отчёт','Следить']);
   assert.doesNotMatch(reply.body,/utm_medium/);
   assert.equal(calls.at(-1).input.documents.length,1);
-  await next.accept(callback(reply.buttons[1][0].callback_data));
+  await next.accept(callback(reply.buttons[1][0].callback_data,100,reply.id));
+  assert.equal(docs.length,0);
+  assert.equal(edits.at(-1).id,reply.id);
+  assert.match(edits.at(-1).body,/https:\/\/example.org\/article/);
+  assert.ok(edits.at(-1).body.includes(sample));
+  const expanded=edits.at(-1);
+  await next.accept(callback(expanded.buttons[0][1].callback_data,101,reply.id));
+  await next.accept(callback(expanded.buttons[0][0].callback_data,102,reply.id));
+  assert.equal(edits.at(-1).body,reply.body);
+  assert.equal(calls.length,2);
   assert.ok(docs[0].includes(sample));
   await next.accept(message('А когда?', 21, { reply_to_message:{ message_id:reply.id } }));
   await next.work();
@@ -377,4 +395,121 @@ test('FFmpeg · реальный Ogg Opus 131 секунду разбивает�
     assert.equal(part.subarray(0,4).toString(),'OggS');
     assert.ok(part.length < 8 * 1024 * 1024);
   }
+});
+
+test('Приветствие и справка без кнопок, интервал выбирается отдельно',async t => {
+  const {bot,sent} = fixture(t);
+  await bot.accept(message('/start'));
+  assert.equal(sent.at(-1).buttons,undefined);
+  assert.match(sent.at(-1).body,/Проведи исследование/);
+  assert.match(sent.at(-1).body,/скептик/);
+  assert.match(sent.at(-1).body,/5, 10, 15 или 30/);
+  await bot.accept(message('/help',2));
+  assert.equal(sent.at(-1).buttons,undefined);
+  await bot.accept(message('/watch 2 минут Новости',3));
+  assert.match(sent.at(-1).body,/Выберите/);
+  assert.equal(bot.state.recent().length,0);
+  await bot.accept(message('/watch 15 Новости',4));
+  assert.equal(bot.state.recent()[0].spec.interval,900_000);
+  assert.equal(bot.state.recent()[0].spec.query,'Новости');
+});
+
+test('Один выпуск можно развернуть, свернуть голосом, вернуть из истории и читать после перезапуска',async t => {
+  const {bot,sent,edits,calls,docs,restart} = fixture(t);
+  await bot.accept(message('/research Вопрос'));
+  await bot.work();
+  await bot.deliver();
+  const original = sent.at(-1);
+  const reply_to_message = {message_id:original.id};
+  const requests = calls.length;
+  const next = restart();
+  await next.accept(message('Покажи подробнее!',2,{reply_to_message}));
+  assert.match(edits.at(-1).body,/Критика/);
+  assert.match(edits.at(-1).body,/Методология/);
+  next.ds.asr = async () => 'Сверни отчёт.';
+  await next.accept(message(undefined,3,{voice:{file_id:'voice',duration:1},reply_to_message}));
+  await next.work();
+  assert.equal(edits.at(-1).id,original.id);
+  assert.equal(edits.at(-1).body,original.body);
+  assert.equal(next.state.recent().length,1);
+  assert.equal(sent.length,2);
+  assert.equal(calls.length,requests);
+  assert.equal(docs.length,0);
+  await next.accept(message('/history',4));
+  const history = sent.at(-1);
+  await next.accept(callback(history.buttons[0][0].callback_data,5,history.id));
+  assert.equal(edits.at(-1).body,original.body);
+  await next.accept(callback(edits.at(-1).buttons.at(-1)[0].callback_data,6,history.id));
+  assert.equal(edits.at(-1).body,history.body);
+  assert.equal(edits.at(-1).id,history.id);
+  assert.equal(requestedPage('Подробнее об этой статье'),undefined);
+  assert.equal(requestedPage('Дальше',1),2);
+});
+
+test('Длинный отчёт сохраняет абзацы, эмодзи и последнюю страницу без обрезки',() => {
+  const long = 'а'.repeat(3199) + '🐺' + ' Следующий абзац.\n\n'.repeat(275) + 'Финал';
+  const pieces = pages(long);
+  assert.equal(pieces.join(''),long);
+  assert.ok(pieces.every(s => s.length <= 3200 && s.isWellFormed()));
+  const meta = {id:'a'.repeat(20),version:999999999};
+  const report = {chat:true,summary:long};
+  assert.ok(reading(report,meta).text.length<930);
+  const count = pages(formatReport(report,true)).length;
+  for (let page=1; page<=count; page++) {
+    const view=reading(report,{...meta,page});
+    assert.ok(view.text.length<=4096 && view.text.isWellFormed());
+    assert.ok(view.buttons.flat().every(b=>Buffer.byteLength(b.callback_data)<=64));
+    if (page === count) assert.match(view.text,/Финал$/);
+  }
+  assert.equal(reading(report,{...meta,page:count+1}),undefined);
+});
+
+test('Интервалы 5, 10, 15 и 30 минут. Первая проверка по сроку, нет дубликатов, чтение строго по версии',async t => {
+  for (const minutes of [5,10,15,30]) {
+    const {bot,sent,edits,calls,advance,page,restart} = fixture(t);
+    await bot.accept(message('/check Выставка'));
+    await bot.work();
+    await bot.deliver();
+    const original = sent.at(-1);
+    const count = calls.length;
+    await bot.accept(callback(original.buttons[1][1].callback_data,2,original.id));
+    const picker = edits.at(-1);
+    assert.equal(picker.id,original.id);
+    assert.equal(bot.state.recent(true).length,0);
+    const start = picker.buttons.flat().find(b=>b.text===minutes+' мин').callback_data;
+    await bot.accept(callback(start,3,original.id));
+    await bot.accept(callback(start,4,original.id));
+    assert.equal(bot.state.recent(true).length,1);
+    const job=bot.state.recent(true)[0];
+    assert.equal(job.spec.interval,minutes*60_000);
+    assert.equal(job.result.claims[0].quote,sample);
+    const next = restart();
+    advance(minutes*60_000-1);
+    await next.work();
+    assert.equal(calls.length,count);
+    page.content=updated;
+    advance(1);
+    await next.work();
+    await next.deliver();
+    const revision=sent.at(-1);
+    assert.equal(next.state.latest(job.id),1);
+    await next.accept(callback(revision.buttons[1][0].callback_data,5,revision.id));
+    assert.ok(edits.at(-1).body.includes(updated));
+    await next.accept(callback(original.buttons[1][0].callback_data,6,original.id));
+    assert.ok(edits.at(-1).body.includes(sample));
+    const n=edits.length;
+    await next.accept(callback(revision.buttons[1][0].callback_data,7,original.id));
+    assert.equal(edits.length,n);
+  }
+});
+
+test('Telegram редактирует сообщение по id, повторное нажатие без изменений допустимо',async () => {
+  const buttons = [[{text:'Свернуть',callback_data:'test'}]];
+  const tg = telegram('dummy',async (url,options) => {
+    assert.ok(url.endsWith('/editMessageText'));
+    assert.deepEqual(JSON.parse(options.body),{chat_id:123,message_id:7,text:'Подробнее',
+      link_preview_options:{is_disabled:true},reply_markup:{inline_keyboard:buttons}});
+    return Response.json({ok:false,description:'Bad Request: message is not modified'},{status:400});
+  });
+  assert.equal(await tg.edit(123,7,'Подробнее',buttons),true);
 });
