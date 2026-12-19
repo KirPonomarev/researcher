@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, existsSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { database } from './sqlite.mjs';
 import { ResearchIndex } from '../src/engine.js';
 import { StudyIndex, stances, verdicts } from '../src/study.js';
 
@@ -13,39 +13,7 @@ import { blankOrDate, day as today, digestPattern, now as stamp, putOriginal, sh
 
 export { WorkspaceError };
 
-export function database(file) {
-  const native = new DatabaseSync(file);
-  native.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
-  return {
-    exec(input) {
-      if (typeof input === 'string') native.exec(input);
-      else native.prepare(input.sql).run(...input.bind);
-    },
-    selectObject(sql, bind = []) {
-      const row = native.prepare(sql).get(...bind);
-      return row && { ...row };
-    },
-    selectObjects(sql, bind = []) {
-      return native.prepare(sql).all(...bind).map(row => ({ ...row }));
-    },
-    selectValue(sql, bind = []) {
-      const row = native.prepare(sql).get(...bind);
-      return row && Object.values(row)[0];
-    },
-    transaction(fn) {
-      native.exec('BEGIN IMMEDIATE');
-      try {
-        const result = fn();
-        native.exec('COMMIT');
-        return result;
-      } catch (error) {
-        native.exec('ROLLBACK');
-        throw error;
-      }
-    },
-    close: () => native.close()
-  };
-}
+export { database };
 
 const operationsSchema = `
   CREATE TABLE IF NOT EXISTS intake (

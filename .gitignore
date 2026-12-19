@@ -5,3 +5,9 @@ playwright-report/
 test-results/
 
 .researcher/
+.env
+.env.*
+credentials.json
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

@@ -1,0 +1,40 @@
+#!/bin/bash
+# Activate only a self-tested, explicitly enumerated bundle. Keep the prior
+# release for rollback. Never transfer local config, chat history or the .git tree.
+set -euo pipefail
+host=${1:?Specify SSH alias}
+[[ "$host" =~ ^[[:alnum:]][[:alnum:]_.@-]*$ ]] || exit 1
+cd "$(dirname "$0")/.."
+release=$(date -u +%Y%m%d-%H%M%S)-$(git rev-parse --short HEAD)
+ssh=(ssh -T -o BatchMode=yes -o ConnectTimeout=10 "$host")
+"${ssh[@]}" 'set -e; test -x ~/researcher-bot/bin/node; test -x ~/researcher-bot/bin/ffmpeg; umask 077; mkdir ~/researcher-bot/releases/'"$release"
+export COPYFILE_DISABLE=1
+tar -cf - bot/*.mjs scripts/sqlite.mjs scripts/workspace-primitives.mjs research-core/desk/queue.mjs \
+    research-core/protocol.mjs deploy/researcher-bot.service test/bot.test.js |
+  "${ssh[@]}" "set -e; umask 077; cd ~/researcher-bot/releases/$release; tar --no-same-owner -xf -"
+"${ssh[@]}" "set -e; cd ~/researcher-bot/releases/$release; sh -s" <<'REMOTE'
+set -eu
+umask 077
+root="$HOME/researcher-bot"
+test -f bot/main.mjs
+"$root/bin/node" --check bot/main.mjs
+RESEARCHER_FFMPEG="$root/bin/ffmpeg" "$root/bin/node" --test test/bot.test.js
+mkdir -p "$HOME/.config/systemd/user"
+unit="$HOME/.config/systemd/user/researcher-bot.service"
+if test -f "$unit" && ! grep -Fq 'ExecStart=%h/researcher-bot/bin/node ' "$unit"; then
+  echo 'Unexpected existing unit. No change.' >&2
+  exit 1
+fi
+if systemctl --user is-active --quiet researcher-bot.service; then
+  echo 'Service active. Release staged without restarting the live process.'
+  exit 0
+fi
+test ! -e "$root/current" || test -L "$root/current"
+ln -s "$PWD" "$root/next-$$"
+mv -Tf "$root/next-$$" "$root/current"
+install -m 600 deploy/researcher-bot.service "$unit"
+systemd-analyze --user verify "$unit"
+systemctl --user daemon-reload
+systemctl --user show researcher-bot.service -p LoadState -p ActiveState -p UnitFileState
+du -sh "$root"
+REMOTE

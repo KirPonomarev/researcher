@@ -25,17 +25,29 @@ const schema = `
 
 const lease = 120_000; // Longer than the local laboratory's 90-second step lease.
 const maxAttempts = 4;
-const parseJob = row => ({ ...row, spec: JSON.parse(row.spec), result: JSON.parse(row.result) });
+const plain = { encode:(_, value) => value, decode:(_, value) => value };
 const conflict = () => { throw new WorkspaceError('Состояние задания изменилось. Обновите пульт.', 409); };
 
 export class DeskQueue {
-  constructor(db, clock = Date.now) {
+  constructor(db, clock = Date.now, codec = plain) {
+    this.codec = codec;
     this.db = db;
     this.clock = clock;
     db.exec(schema);
   }
 
   write(sql, ...bind) { this.db.exec({ sql, bind }); }
+  parseJob(row) {
+    return { ...row, spec:JSON.parse(this.codec.decode('spec/' + row.id, row.spec)),
+      result:row.result == null ? null : JSON.parse(this.codec.decode('result/' + row.id, row.result)) };
+  }
+  renew(job) {
+    return this.db.transaction(() => {
+      if (!this.owns('jobs', job)) return false;
+      this.write('UPDATE jobs SET due=? WHERE id=?', this.clock() + lease, job.id);
+      return true;
+    });
+  }
   event(id, note) {
     this.write('INSERT INTO events(job,at,note) VALUES(?,?,?)', id, this.clock(), note);
   }
@@ -45,11 +57,11 @@ export class DeskQueue {
     return this.db.transaction(() => {
       const row = this.db.selectObject('SELECT spec FROM jobs WHERE id=?', [id]);
       if (row) {
-        if (hash(JSON.parse(row.spec)) !== hash(spec)) conflict();
+        if (hash(JSON.parse(this.codec.decode('spec/' + id, row.spec))) !== hash(spec)) conflict();
         return id;
       }
       this.write(`INSERT INTO jobs(id,spec,priority,state,due,created) VALUES(?,?,?,'ready',?,?)`,
-        id, JSON.stringify(spec), spec.kind === 'watch' ? 0 : 1, this.clock(), this.clock());
+        id, this.codec.encode('spec/' + id, JSON.stringify(spec)), spec.kind === 'watch' ? 0 : 1, this.clock(), this.clock());
       this.event(id, 'В очереди');
       return id;
     });
@@ -73,7 +85,8 @@ export class DeskQueue {
         this.write(`UPDATE ${table} SET state='running',token=?,due=?,attempts=attempts+1 WHERE id=?`,
           token, this.clock() + lease, row.id);
         if (table === 'jobs') this.event(id, row.state === 'running' ? 'Возобновлено после прерывания' : 'Начата проверка');
-        return { ...(table === 'jobs' ? parseJob(row) : row), token, attempts: row.attempts + 1 };
+        return { ...(table === 'jobs' ? this.parseJob(row) : { ...row, body:this.codec.decode('out/' + row.id,row.body) }),
+          token, attempts: row.attempts + 1 };
       }
     });
   }
@@ -83,19 +96,21 @@ export class DeskQueue {
       [row.id, row.token, this.clock()]);
   }
 
-  failed(table, row, permanent) {
+  failed(table, row, permanent, delay = 0) {
     this.db.transaction(() => {
       if (!this.owns(table, row)) return;
       const stop = permanent || row.attempts >= maxAttempts;
       this.write(`UPDATE ${table} SET state=?,token=NULL,due=? WHERE id=?`,
-        stop ? 'failed' : 'ready', this.clock() + 2000 * 2 ** (row.attempts - 1), row.id);
+        stop ? 'failed' : 'ready', this.clock() + Math.max(delay, 2000 * 2 ** (row.attempts - 1)), row.id);
       const what = table === 'jobs' ? 'Проверка' : 'Доставка';
       this.event(row.job ?? row.id, what + (stop ? ' приостановлена из-за ошибки' : ' будет повторена'));
     });
   }
 
   notify(id, key, body) {
-    this.write(`INSERT INTO outbox(id,job,body,state,due) VALUES(?,?,?,'ready',?)`, id + ':' + key, id, body, this.clock());
+    const delivery = id + ':' + key;
+    this.write(`INSERT INTO outbox(id,job,body,state,due) VALUES(?,?,?,'ready',?)`,
+      delivery, id, this.codec.encode('out/' + delivery, body), this.clock());
   }
 
   finish(job, { result, note, reply, again = false, review = false }) {
@@ -104,7 +119,7 @@ export class DeskQueue {
       if (job.spec.profile === 'isolated' && (!review || reply || again)) conflict();
       const state = review ? 'review' : again ? 'ready' : 'done';
       this.write(`UPDATE jobs SET result=?,cursor=cursor+1,state=?,token=NULL,attempts=0,due=? WHERE id=?`,
-        JSON.stringify(result), state, this.clock() + (again ? job.spec.interval : 0), job.id);
+        this.codec.encode('result/' + job.id,JSON.stringify(result)), state, this.clock() + (again ? job.spec.interval : 0), job.id);
       this.event(job.id, note);
       if (reply) this.notify(job.id, job.cursor, reply);
     });
@@ -115,7 +130,7 @@ export class DeskQueue {
     this.db.transaction(() => {
       const row = this.db.selectObject('SELECT * FROM jobs WHERE id=? AND cursor=?', [id, cursor]);
       if (!row) conflict();
-      const job = parseJob(row);
+      const job = this.parseJob(row);
       if (action === 'next' && job.spec.kind === 'watch' && row.state === 'ready') {
         this.write('UPDATE jobs SET due=? WHERE id=?', this.clock(), id);
         this.event(id, 'Запрошен следующий выпуск');
@@ -140,7 +155,7 @@ export class DeskQueue {
 
   // Local transport. The receipt key is also the idempotency key for a future adapter.
   receive({ id, job, body }) {
-    this.write('INSERT OR IGNORE INTO inbox VALUES(?,?,?,?)', id, job, this.clock(), body);
+    this.write('INSERT OR IGNORE INTO inbox VALUES(?,?,?,?)', id, job, this.clock(), this.codec.encode('in/' + id,body));
   }
 
   async deliver(send = message => this.receive(message)) {
@@ -153,7 +168,7 @@ export class DeskQueue {
         this.write("UPDATE outbox SET state='sent',token=NULL WHERE id=?", row.id);
         this.event(row.job, 'Сводка доставлена');
       });
-    } catch { this.failed('outbox', row, false); }
+    } catch (error) { this.failed('outbox', row, error?.permanent === true, error?.delay); }
   }
 
   revision() {
@@ -162,10 +177,11 @@ export class DeskQueue {
 
   snapshot() {
     const jobs = this.db.selectObjects(`SELECT id,spec,state,due,attempts,cursor,result,created
-      FROM jobs ORDER BY rowid DESC LIMIT 50`).map(parseJob);
+      FROM jobs ORDER BY rowid DESC LIMIT 50`).map(row => this.parseJob(row));
     const recent = 'SELECT id FROM jobs ORDER BY rowid DESC LIMIT 50';
     const events = this.db.selectObjects(`SELECT * FROM events WHERE job IN (${recent}) ORDER BY seq DESC`);
-    const messages = this.db.selectObjects(`SELECT * FROM inbox WHERE job IN (${recent}) ORDER BY rowid DESC`);
+    const messages = this.db.selectObjects(`SELECT * FROM inbox WHERE job IN (${recent}) ORDER BY rowid DESC`)
+      .map(row => ({ ...row, body:this.codec.decode('in/' + row.id,row.body) }));
     const deliveries = this.db.selectObjects(`SELECT job,state,attempts FROM outbox WHERE state NOT IN ('sent','cancelled')
       AND job IN (${recent}) ORDER BY state`);
     return { jobs, events, messages, deliveries, revision:this.revision() };

@@ -1,0 +1,24 @@
+[Unit]
+Description=Researcher editorial Telegram bot
+ConditionPathExists=%h/.config/researcher-bot/credentials.json
+StartLimitIntervalSec=300
+StartLimitBurst=8
+
+[Service]
+Type=simple
+WorkingDirectory=%h/researcher-bot/current
+ExecStart=%h/researcher-bot/bin/node --max-old-space-size=320 bot/main.mjs
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=55
+NoNewPrivileges=true
+UMask=0077
+MemoryMax=512M
+TasksMax=48
+LimitCORE=0
+Environment=TMPDIR=%t/researcher-bot
+RuntimeDirectory=researcher-bot
+RuntimeDirectoryMode=0700
+
+[Install]
+WantedBy=default.target

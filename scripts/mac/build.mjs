@@ -43,7 +43,7 @@ try {
   for (const name of ['dist','data','research-core','src','package.json','node_modules/@napi-rs/canvas',
     'node_modules/@napi-rs/canvas-darwin-arm64','node_modules/pdfjs-dist/legacy/build/pdf.mjs',
     'node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs','node_modules/pdfjs-dist/package.json','node_modules/pdfjs-dist/LICENSE',
-    ...['serve','local-workspace','workspace-primitives','workspace-catalog','workspace-backup','research-api','research-ports','intake-ledger']
+    ...['serve','sqlite','local-workspace','workspace-primitives','workspace-catalog','workspace-backup','research-api','research-ports','intake-ledger']
       .map(s => 'scripts/' + s + '.mjs')]) {
     cpSync(name, join(res,name),{recursive:true});
   }
