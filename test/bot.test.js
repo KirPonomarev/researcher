@@ -402,9 +402,13 @@ test('Приветствие и справка без кнопок, интерв
   const {bot,sent} = fixture(t);
   await bot.accept(message('/start'));
   assert.equal(sent.at(-1).buttons,undefined);
-  assert.match(sent.at(-1).body,/Проведи исследование/);
-  assert.match(sent.at(-1).body,/Пришли PDF/);
-  assert.match(sent.at(-1).body,/скептик/);
+  const intro = sent.at(-1).body;
+  assert.ok(intro.length < 500);
+  assert.match(intro,/текстом или голосом/);
+  assert.match(intro,/«Углубить» и «Оспорить».*Исследователь.*Критик.*Методолог.*Арбитр/s);
+  assert.match(intro,/Одна модель DeepSeek.*вызов API/);
+  assert.match(intro,/PDF или TXT/);
+  assert.match(intro,/Не отправляйте конфиденциальные данные/);
   assert.match(sent.at(-1).body,/5, 10, 15 или 30/);
   await bot.accept(message('/help',2));
   assert.equal(sent.at(-1).buttons,undefined);
@@ -415,6 +419,74 @@ test('Приветствие и справка без кнопок, интерв
   await bot.accept(message('/watch 15 Новости',4));
   assert.equal(bot.state.recent()[0].spec.interval,900_000);
   assert.equal(bot.state.recent()[0].spec.query,'Новости');
+});
+
+test('Один номер от приёма до отчёта, истории и остановки. Повтор и рестарт сохраняют его',async t => {
+  const {bot,sent,edits,restart} = fixture(t);
+  const update = message('Проверь новость');
+  await bot.accept(update);
+  await bot.accept(update);
+  assert.equal(sent.length,1);
+  assert.equal(sent[0].body,'Запрос № 9001\nИсследую тему. Это займёт время.');
+  const next = restart();
+  await next.work();
+  await next.deliver();
+  const report = sent.at(-1);
+  assert.match(report.body,/^№ 9001 · /);
+  await next.accept(callback(report.buttons[1][0].callback_data,2,report.id));
+  assert.match(edits.at(-1).body,/^№ 9001 · Подробно/);
+  await next.accept(message('/watch 10 Событие',3));
+  assert.equal(sent.at(-1).body,'Запрос № 9002\nСлежу за темой. Интервал — 10 мин.');
+  const watch = next.state.recent(true)[0];
+  await next.accept(message('/history',4));
+  assert.match(sent.at(-1).body,/№ 9002 · ожидает.*\n№ 9001 · готово/);
+  await next.accept(message('/stop № 9002',5));
+  assert.equal(next.state.job(watch.id).state,'cancelled');
+  await next.accept(message('/forget ПОДТВЕРЖДАЮ',6));
+  assert.equal(next.state.number(watch.id),undefined);
+  await next.accept(message('/search Новости',7));
+  assert.match(sent.at(-1).body,/^Запрос № 9003\nИщу источники/);
+  await next.accept(message('/stop 9003',8));
+  assert.equal(next.state.recent()[0].state,'cancelled');
+});
+
+test('Старые задания получают номера по порядку, конфликт со старым префиксом безопасен',t => {
+  const {bot,restart} = fixture(t);
+  const s = bot.state;
+  s.db.exec('DROP TRIGGER number_new_job; DROP TABLE request_numbers');
+  const first = '123456' + 'a'.repeat(14), second = 'b'.repeat(20);
+  s.create(first,{kind:'check'});
+  s.create(second,{kind:'watch'});
+  const db = restart().state;
+  assert.equal(db.number(first),9001);
+  assert.equal(db.number(second),9002);
+  assert.equal(db.resolveNumber('123456'),first);
+  db.write('UPDATE request_numbers SET seq=? WHERE job=?',123456-9000,second);
+  assert.equal(db.resolveNumber('123456'),undefined);
+  assert.equal(db.resolveNumber('№ 123456'),second);
+  assert.equal(db.resolveNumber(first),first);
+});
+
+test('Голосовой ответ получает уведомление только после распознавания нового вопроса',async t => {
+  const {bot,sent} = fixture(t);
+  await bot.accept(message('/check Выставка'));
+  await bot.work();
+  await bot.deliver();
+  const voice = {voice:{file_id:'voice',duration:1},reply_to_message:{message_id:sent.at(-1).id}};
+  const count = sent.length;
+  bot.ds.asr = async () => 'Покажи подробнее';
+  await bot.accept(message(undefined,2,voice));
+  await bot.work();
+  assert.equal(sent.length,count);
+  bot.ds.asr = async () => 'А в каком году?';
+  await bot.accept(message(undefined,3,voice));
+  assert.equal(sent.length,count);
+  await bot.work();
+  assert.equal(sent.length,count+1);
+  const number = bot.state.number(bot.state.recent()[0].id);
+  assert.equal(sent.at(-1).body,'Запрос № ' + number + '\nИсследую тему. Это займёт время.');
+  await bot.deliver();
+  assert.ok(sent.at(-1).body.startsWith('№ ' + number + ' · '));
 });
 
 test('PDF по кнопке, текстом и голосом выдаёт выбранный выпуск без повторного исследования',async t => {

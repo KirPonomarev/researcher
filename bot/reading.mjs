@@ -46,7 +46,7 @@ export function summary(report) {
 
 // Page zero is always the compact view. All other pages use the same immutable
 // report revision, even if a watch has since published newer observations.
-export function reading(report, { id, version, list, watching, page = 0 }) {
+export function reading(report, { id, version, list, watching, page = 0, number }) {
   const key = id + ':' + version;
   const read = (label,n) => button(label,'read:' + key + ':' + n);
   const buttons = [];
@@ -70,7 +70,7 @@ export function reading(report, { id, version, list, watching, page = 0 }) {
       [read('Свернуть',0)]);
   }
   if (list) buttons.push([button(list === 'watches' ? 'К наблюдениям' : 'К истории','back:' + list)]);
-  return { text, buttons };
+  return { text:number ? '№ ' + number + ' · ' + text : text, buttons };
 }
 
 const normalize = input => input.toLowerCase().trim().replace(/[.!?…]+$/u,'').replace(/\s+/gu,' ');

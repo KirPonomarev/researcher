@@ -86,7 +86,8 @@ test('Вход доступен только человеку по ссылке 
   assert.match(sent.at(-1).body,/2026-01-09 09:05 UTC/);
   assert.equal(sent.at(-1).buttons,undefined);
   assert.match(sent.at(-1).body,/5, 10, 15 или 30/);
-  assert.match(sent.at(-1).body,/сверяю цитаты/);
+  assert.match(sent.at(-1).body,/Найду источники и сверю цитаты/);
+  assert.match(sent.at(-1).body,/Владелец видит имя и статистику.*\/forget/);
   await click(guest,'admin:close');
   await command(guest,'/close');
   assert.equal(p.visitors.enabled,true);
@@ -133,12 +134,17 @@ test('Два гостя и владелец видят только свои з�
   await f.join(guest);
   await f.join(other);
   await f.command(owner,'/chat Автор');
+  assert.match(f.sent.at(-1).body,/Запрос № 9001\nГотовлю ответ без веб-поиска/);
   await f.command(guest,'/research Архив первого');
+  assert.match(f.sent.at(-1).body,/Запрос № 9001\nИсследую тему/);
   const a = f.sent.at(-1).buttons[0][0].callback_data;
   await f.click(other,a);
   assert.match(f.sent.at(-1).body,/недоступно/);
   await f.command(other,'/stop ' + a.split(':')[1].slice(0,6));
   assert.match(f.sent.at(-1).body,/номер/);
+  await f.command(other,'/stop 9001');
+  assert.match(f.sent.at(-1).body,/номер/);
+  f.advance(11_000);
   await f.command(other,'/chat Вопрос второго');
   await f.work(); await f.work(); await f.deliver(); await f.deliver();
   const report = f.sent.find(m => m.to === guest && m.body.includes('Архив первого'));

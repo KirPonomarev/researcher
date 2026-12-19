@@ -2,6 +2,10 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { database } from '../scripts/sqlite.mjs';
 import { DeskQueue } from '../research-core/desk/queue.mjs';
 
+// Display series for each private queue. Never use these as usage metrics,
+// authorisation tokens or the stable internal keys carried by Telegram buttons.
+const series = 9000;
+
 // The key is provisioned outside the state directory. Bind every encrypted
 // value to its record so that swapping two valid ciphertexts fails closed.
 export function box(key) {
@@ -30,6 +34,18 @@ export class BotState extends DeskQueue {
     this.db.exec(`CREATE TABLE IF NOT EXISTS cells(name TEXT PRIMARY KEY, payload TEXT NOT NULL, updated INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS reports(job TEXT REFERENCES jobs(id), cursor INTEGER, body TEXT NOT NULL,
         PRIMARY KEY(job,cursor));`);
+    // Both create() and follow() insert jobs. Allocate within that same write,
+    // including on rollback to an older bot. Deleting history cannot recycle IDs.
+    if (!this.db.selectValue("SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_numbers'")) {
+      this.db.transaction(() => this.db.exec(`
+        CREATE TABLE IF NOT EXISTS request_numbers(
+          seq INTEGER PRIMARY KEY AUTOINCREMENT, job TEXT NOT NULL UNIQUE REFERENCES jobs(id) ON DELETE CASCADE);
+        INSERT INTO request_numbers(job)
+          SELECT id FROM jobs WHERE NOT EXISTS (SELECT 1 FROM request_numbers WHERE job=jobs.id) ORDER BY rowid;
+        CREATE TRIGGER IF NOT EXISTS number_new_job AFTER INSERT ON jobs
+          BEGIN INSERT INTO request_numbers(job) VALUES (NEW.id); END;
+      `));
+    }
     if (!this.get('version')) this.set('version', 1);
   }
 
@@ -43,6 +59,23 @@ export class BotState extends DeskQueue {
   job(id) {
     const row = this.db.selectObject('SELECT * FROM jobs WHERE id=?', [id]);
     return row && this.parseJob(row);
+  }
+  number(id) {
+    return this.db.selectValue('SELECT seq + ? FROM request_numbers WHERE job=?',[series,id]);
+  }
+  resolveNumber(input) {
+    const number = input.replace(/^№\s*/u,'');
+    const matches = new Set();
+    if (/^[1-9]\d{3,15}$/.test(number) && Number.isSafeInteger(Number(number))) {
+      const id = this.db.selectValue('SELECT job FROM request_numbers WHERE seq=?',[Number(number)-series]);
+      if (id) matches.add(id);
+    }
+    // Older messages displayed a hex prefix. A bare 6-digit input could
+    // match both namespaces. Refuse ambiguous stops, № selects the new series.
+    if (/^[a-f0-9]{6,20}$/i.test(input)) {
+      for (const row of this.db.selectObjects('SELECT id FROM jobs WHERE id LIKE ? LIMIT 2',[input+'%'])) matches.add(row.id);
+    }
+    if (matches.size === 1) return [...matches][0];
   }
   recent(watches = false) {
     const rows = this.db.selectObjects(`SELECT * FROM jobs ${watches ? "WHERE priority=0 AND state IN ('ready','running')" : "WHERE state!='done' OR result IS NOT NULL"}

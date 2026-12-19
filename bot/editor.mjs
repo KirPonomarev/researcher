@@ -1,14 +1,9 @@
 import { sha } from '../scripts/workspace-primitives.mjs';
 import { research, formatReport } from './research.mjs';
-import { welcome, intervalPicker, periods } from './guide.mjs';
+import { actions, progress, welcome, intervalPicker, periods } from './guide.mjs';
 import { reading, requestedFile, requestedPage, summary } from './reading.mjs';
 import { splitVoice, ServiceError } from './transport.mjs';
 
-const commands = {
-  auto:'Запрос',
-  check:'Проверить факт', research:'Исследовать', search:'Найти материалы', chat:'Обсудить без поиска',
-  watch:'Следить за темой', deep:'Углубить', challenge:'Оспорить'
-};
 const prompts = {
   check:'Какое утверждение проверить?',
   search:'Какие материалы найти?',
@@ -49,7 +44,7 @@ export class Editor {
   async history(cmd, messageId) {
     const s = this.state;
     const owner = s.get('owner');
-    const jobs = s.recent(cmd === 'watches');
+    const jobs = s.recent(cmd === 'watches').map(job => ({...job, number:'№ ' + s.number(job.id)}));
     const available = [];
     const keyboard = jobs.map(job => {
       const name = (job.result?.question ?? job.spec.query ?? 'Голосовое').slice(0, 34);
@@ -59,15 +54,15 @@ export class Editor {
         available.push(key);
         line.push(button(name, 'open:' + key));
       }
-      if (['ready','running'].includes(job.state)) line.push(button('Стоп · ' + job.id.slice(0,6), 'cancel:' + link(job.id,0)));
-      if (job.state === 'failed') line.push(button('Повторить · ' + job.id.slice(0,6), 'retry:' + link(job.id,0)));
+      if (['ready','running'].includes(job.state)) line.push(button('Стоп · ' + job.number, 'cancel:' + link(job.id,0)));
+      if (job.state === 'failed') line.push(button('Повторить · ' + job.number, 'retry:' + link(job.id,0)));
       if (s.db.selectValue("SELECT 1 FROM outbox WHERE job=? AND state='failed'", [job.id])) {
         line.push(button('Доставить', 'redeliver:' + link(job.id,0)));
       }
       return line;
     }).filter(line => line.length);
     const states = { ready:'ожидает', running:'в работе', done:'готово', failed:'ошибка', cancelled:'остановлено' };
-    const text = jobs.map(j => j.id.slice(0,6) + ' · ' + states[j.state] +
+    const text = jobs.map(j => j.number + ' · ' + states[j.state] +
       (j.spec.kind === 'watch' ? ' · ' + j.spec.interval / 60_000 + ' мин' : '') + ' · ' +
       (j.result?.question ?? j.spec.query ?? 'Голосовое').slice(0,90)).join('\n') || 'Заданий пока нет.';
     if (messageId) await this.tg.edit(owner,messageId,text,keyboard);
@@ -82,7 +77,7 @@ export class Editor {
     const report = job && s.report(ref.id,ref.version);
     if (!report) return this.tg.send(owner,'Эта версия отчёта недоступна. Проверьте /history.');
     const watching = job.spec.kind === 'watch' && ['ready','running'].includes(job.state);
-    const view = reading(report,{ ...ref, watching, page });
+    const view = reading(report,{ ...ref, watching, page, number:s.number(ref.id) });
     if (!view) return;
     if (messageId) {
       try { await this.tg.edit(owner,messageId,view.text,view.buttons); }
@@ -221,9 +216,9 @@ export class Editor {
     }
     if (cmd === 'history' || cmd === 'watches') return this.history(cmd);
     if (cmd === 'stop') {
-      const ids = /^[a-f0-9]{6,20}$/i.test(query) ? s.db.selectObjects('SELECT id FROM jobs WHERE id LIKE ?', [query + '%']) : [];
-      if (ids.length !== 1) return send('Укажите номер задания из /history.');
-      return this.control(s.job(ids[0].id), 'cancel');
+      const id = s.resolveNumber(query);
+      if (!id) return send('Укажите номер задания из /history.');
+      return this.control(s.job(id), 'cancel');
     }
     if (cmd && !['chat','search','research','check','watch'].includes(cmd)) return send(help);
     if (!query && !message.voice) return send('Добавьте вопрос после команды или пришлите голосовое.');
@@ -253,8 +248,11 @@ export class Editor {
     else this.state.create(id, spec);
     if (spec.target) return;
     this.guest?.record(id,spec,this.state.clock());
-    await this.tg.send(this.state.get('owner'), '№ ' + id.slice(0,6) + ' · ' + commands[task.kind] +
-      (task.kind === 'watch' ? ' · каждые ' + minutes + ' минут до остановки' : ' · принято'),
+    await this.acknowledge(id,spec);
+  }
+
+  async acknowledge(id,spec) {
+    await this.tg.send(this.state.get('owner'), progress(this.state.number(id),spec),
       [[button('Остановить', 'cancel:' + link(id,0))]]);
   }
 
@@ -283,7 +281,7 @@ export class Editor {
     }, 30_000);
     try {
       const { spec } = job;
-      if (spec.version !== 1 || spec.profile !== 'open' || !Object.hasOwn(commands, spec.kind)) {
+      if (spec.version !== 1 || spec.profile !== 'open' || !Object.hasOwn(actions, spec.kind)) {
         throw new ServiceError('Задание', 'профиль недоступен', true);
       }
       const checkpoint = this.state.checkpoint(job, signal);
@@ -306,6 +304,12 @@ export class Editor {
             return;
           }
           this.guest?.record(job.id,spec,job.created);
+          // A voice reply can be a file or navigation command. Announce it
+          // only once the transcript has identified a new question.
+          await memo('ack',async () => {
+            await this.acknowledge(job.id,spec);
+            return true;
+          });
         }
       }
       // Check the final text as well as incoming messages. A voice transcript
@@ -327,7 +331,7 @@ export class Editor {
       this.state.failed('jobs', job, error.permanent, error.delay);
       if (this.state.job(job.id)?.state === 'failed') {
         this.state.clearSteps(job.id, job.cursor);
-        this.state.notify(job.id, 'error-' + job.token, 'Не удалось завершить задание ' + job.id.slice(0,6) +
+        this.state.notify(job.id, 'error-' + job.token, 'Не удалось завершить запрос № ' + this.state.number(job.id) +
           '. ' + (error instanceof ServiceError ? error.message : 'Внутренняя ошибка.') + ' Проверьте /history.');
       }
     } finally { clearInterval(timer); this.active = null; }
@@ -341,7 +345,7 @@ export class Editor {
       const report = this.state.report(job, version);
       if (!report || !owner) throw new ServiceError('Отчёт', 'нет доступа', true);
       const watching = this.state.job(job).spec.kind === 'watch';
-      const view = reading(report,{ id:job,version,watching });
+      const view = reading(report,{ id:job,version,watching,number:this.state.number(job) });
       const sent = await this.tg.send(owner,view.text,view.buttons);
       if (this.state.job(job)) this.state.set(messageKey(owner, sent.message_id), { id:job, version,page:0 });
     });
