@@ -85,8 +85,8 @@ function fixture(t, options = {}) {
   const ds = {
     async asr(b) { assert.equal(b.toString(),'audio'); return 'Голосовой вопрос'; },
     async search() { return [page, { ...page, url:'https://example.com/copy' }]; },
-    async reason(task, input) {
-      calls.push({ task, input });
+    async reason(task, input, signal, effort) {
+      calls.push({ task, input, effort });
       if (task.includes('план проверки')) return { question:input.query, queries:['проверить'], mode:options.mode };
       if (task.includes('без поиска') || task.includes('веб-проверки')) return { answer:'Диалог' };
       if (task.includes('notes')) return { notes:['Ограничение'] };
@@ -214,9 +214,9 @@ test('Углубить · три независимых читателя и ар
   let bot = env.bot;
   const reason = bot.ds.reason;
   let failed = false;
-  bot.ds.reason = async (task, input) => {
+  bot.ds.reason = async (task, ...args) => {
     if (task.includes('методику') && !failed) { failed = true; throw new Error('test'); }
-    return reason(task, input);
+    return reason(task, ...args);
   };
   await bot.accept(message('/research Подготовь отчёт'));
   await bot.work();
@@ -226,8 +226,45 @@ test('Углубить · три независимых читателя и ар
   await bot.work();
   assert.equal(bot.state.recent()[0].state,'done');
   assert.equal(env.calls.length,5);
+  assert.deepEqual(env.calls.map(c=>c.effort),Array(5).fill('max'));
   for (const { input } of env.calls.slice(1,4)) assert.equal(input.reviews, undefined);
   assert.deepEqual(Object.keys(env.calls.at(-1).input.reviews), ['researcher','skeptic','method']);
+});
+
+test('Обычные запросы и мониторинг идут на high, свободный запрос переключается на max после выбора deep',async t => {
+  for (const [command,expected] of [
+    ['/chat',['high']], ['/check',['high','high']], ['/search',['high','high']],
+    ['/watch',['high','high']], ['',['high','high']]
+  ]) {
+    const {bot,calls} = fixture(t);
+    await bot.accept(message((command+' Выставка').trim()));
+    await bot.work();
+    assert.deepEqual(calls.map(c=>c.effort),expected,command);
+  }
+  const {bot,calls} = fixture(t,{mode:'deep'});
+  await bot.accept(message(undefined,1,{voice:{file_id:'voice',duration:2}}));
+  await bot.work();
+  assert.deepEqual(calls.map(c=>c.effort),['high','max','max','max','max']);
+  assert.equal(calls.at(-1).input.reviews.skeptic.length,1);
+});
+
+test('Углубить и Оспорить используют max от плана до арбитража и исправления цитат',async t => {
+  for (const label of ['Углубить','Оспорить']) {
+    const options = {};
+    const { bot, calls, sent } = fixture(t,options);
+    await bot.accept(message('/check Выставка'));
+    await bot.work();
+    await bot.deliver();
+    const report = sent.at(-1);
+    const button = report.buttons.flat().find(b=>b.text===label);
+    options.forged = true;
+    await bot.accept(callback(button.callback_data,2,report.id));
+    await bot.work();
+    const review = calls.slice(2);
+    assert.deepEqual(review.map(c=>c.effort),Array(6).fill('max'),label);
+    assert.deepEqual(Object.keys(review[4].input.reviews),['researcher','skeptic','method']);
+    assert.match(review[5].task,/Исправь цитаты/);
+  }
 });
 
 test('Поддельная цитата отклоняется после повторной сверки. Ошибка без содержимого документа', async t => {
@@ -292,6 +329,7 @@ test('Канал принимает только явную команду и о
 });
 
 test('Транспорты вызывают только ожидаемые методы и не пишут токен в ошибки',async () => {
+  const efforts = [];
   const fetcher = async (url,opt) => {
     assert.equal(opt.redirect,'error');
     if (url.endsWith('getUpdates')) {
@@ -301,6 +339,7 @@ test('Транспорты вызывают только ожидаемые ме
     if (url.endsWith('chat/completions')) {
       const body = JSON.parse(opt.body);
       assert.equal(body.thinking.type,'enabled');
+      efforts.push(body.reasoning_effort);
       assert.equal(body.max_tokens,undefined);
       return Response.json({ choices:[{ finish_reason:'stop', message:{ content:'{"answer":"ok"}' } }] });
     }
@@ -319,6 +358,9 @@ test('Транспорты вызывают только ожидаемые ме
   await assert.rejects(tg.send(123,'тест'),e => e.permanent && !String(e).includes('fake-secret'));
   const ds = deepseek('fake-secret',fetcher);
   assert.equal((await ds.reason('test',{})).answer,'ok');
+  assert.equal((await ds.reason('test',{},undefined,'max')).answer,'ok');
+  await assert.rejects(ds.reason('test',{},undefined,'invalid'),TypeError);
+  assert.deepEqual(efforts,['high','max']);
   assert.equal(await ds.asr(Buffer.from('ogg')),'Тест');
   assert.deepEqual(await ds.search('тест'),[]);
   await assert.rejects(ds.page('https://example.org'),ServiceError);

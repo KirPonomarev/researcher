@@ -84,8 +84,13 @@ async function sources(queries, question, ds, memo, signal) {
   return documents;
 }
 
+const needsReview = kind => kind === 'deep' || kind === 'challenge';
+
 export async function research({ query, kind, prior, previous, ds, signal, memo, day }) {
-  const ask = (role, prompt, context) => memo(role, () => ds.reason(prompt, context, signal));
+  // Auto starts at high. Once the planner chooses deep, all three readers,
+  // the arbiter and any citation repair use max. Explicit deep runs start there.
+  const ask = (role, prompt, context) => memo(role, () =>
+    ds.reason(prompt, context, signal, needsReview(kind) ? 'max' : 'high'));
   const plan = kind === 'chat' ? null : await ask('plan', planPrompt, { query, prior, kind, day });
   if (kind === 'auto') kind = ['chat','deep','search'].includes(plan.mode) && !plan.watch ? plan.mode : 'check';
   if (kind === 'chat') {
@@ -106,7 +111,7 @@ export async function research({ query, kind, prior, previous, ds, signal, memo,
     claims:[], gaps:['Проверьте формулировку или пришлите ссылку.'], changed:false };
   const context = { question, day, documents };
   const reviews = {};
-  if (kind === 'deep' || kind === 'challenge') {
+  if (needsReview(kind)) {
     // Each reader sees the sources, never the other reader's draft.
     for (const [role, prompt] of [
       ['researcher','Выдели аргументы за, их ограничения и первоисточники.'],
