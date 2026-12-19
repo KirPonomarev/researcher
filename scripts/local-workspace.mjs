@@ -6,6 +6,9 @@ import { ResearchIndex } from '../src/engine.js';
 import { StudyIndex, stances, verdicts } from '../src/study.js';
 
 import { IntakeLedger } from './intake-ledger.mjs';
+import { Laboratory } from '../research-core/laboratory.mjs';
+import { Monitor } from '../research-core/monitor.mjs';
+import { ProposalBridge } from '../research-core/bridge.mjs';
 import { blankOrDate, day as today, digestPattern, now as stamp, putOriginal, sha, text, WorkspaceError } from './workspace-primitives.mjs';
 
 export { WorkspaceError };
@@ -68,7 +71,7 @@ const operationsSchema = `
 `;
 
 export class LocalWorkspace {
-  constructor({ directory, corpus, artifacts, workspaceId = corpus.study.id, clock }) {
+  constructor({ directory, corpus, artifacts, workspaceId = corpus.study.id, clock, router, lookup, ports }) {
     this.workspaceId = workspaceId;
     this.directory = directory;
     this.corpus = structuredClone(corpus);
@@ -90,7 +93,7 @@ export class LocalWorkspace {
       putOriginal(this.blobs, source.digest, bytes);
     }
     const db = database(join(directory, 'research.sqlite'));
-    if (db.selectValue('PRAGMA user_version') > 2) {
+    if (db.selectValue('PRAGMA user_version') > 3) {
       db.close();
       throw new WorkspaceError('Эта папка требует более новой версии приложения.', 409);
     }
@@ -101,7 +104,26 @@ export class LocalWorkspace {
     });
     db.exec(operationsSchema);
     this.ledger = new IntakeLedger(this.index, this.blobs, digest => this.original(digest), { clock });
-    db.exec('PRAGMA user_version = 2');
+    this.lab = new Laboratory(this, { clock, router });
+    this.monitor = new Monitor(this, { clock, lookup });
+    this.bridge = new ProposalBridge(this, ports);
+    this.correctSeedSite();
+    db.exec('PRAGMA user_version = 3');
+  }
+
+  correctSeedSite() {
+    // Correct only the two known seed records. Released reports and frozen
+    // evidence retain their original bytes and historical group names.
+    this.index.db.transaction(() => {
+      for (const [sourceId, doi] of [['joly-2004','10.1007/s00442-004-1633-0'],['joly-erratum-2005','10.1007/s00442-004-1802-1']]) {
+        const old = 'joly-messier-saskatchewan-moose';
+        const row = this.index.db.selectObject('SELECT * FROM study_bibliography WHERE sourceId=? AND doi=? AND datasetKey=?', [sourceId,doi,old]);
+        if (!row) continue;
+        this.index.write('UPDATE study_bibliography SET datasetKey=? WHERE sourceId=?', ['joly-messier-quebec-moose', sourceId]);
+        this.study.logAction({ kind: 'cataloged', actor: 'Миграция 3', sourceId,
+          note: 'Исправлена метка ' + old + '. В таблице 1 указан Квебек. Саскачеван относится к университету авторов. DOI 10.1007/s00442-004-1802-1.' });
+      }
+    });
   }
 
   bundle(asOf = '') {
@@ -183,7 +205,10 @@ export class LocalWorkspace {
       !date || run.searchedAt.slice(0, 10) <= date
     ).map(run => ({ ...run, hits: JSON.parse(run.hits) }));
     const snapshot = {
-      schemaVersion: 2, study, asOf: date || null, manifest, claims, runs,
+      schemaVersion: 3, study, asOf: date || null, manifest, claims, runs,
+      reviews: this.lab.forReport(claims),
+      discovery: this.index.db.selectObjects("SELECT * FROM discovery_log WHERE ?='' OR substr(occurredAt,1,10)<=? ORDER BY rowid", [date, date])
+        .map(row => ({ ...row, hits: JSON.parse(row.hits) })),
       lineage: this.study.lineage({ asOf: date }),
       actions: this.study.actions({ asOf: date, limit: 500 })
     };
@@ -254,7 +279,18 @@ export class LocalWorkspace {
     for (const row of snapshots) {
       if (sha(row.snapshot) !== row.digest) problems.push('Снимок досье не прошёл проверку · ' + row.id);
     }
+    const runs = db.selectObjects('SELECT id FROM lab_runs');
+    for (const { id } of runs) {
+      try { this.lab.store.read(id); } catch { problems.push('Повреждён запуск · ' + id); }
+    }
+    for (const row of db.selectObjects('SELECT id,content,digest FROM discovery_items')) {
+      if (sha(row.content) !== row.digest) problems.push('Повреждён кандидат · ' + row.id);
+    }
+    for (const row of db.selectObjects('SELECT requestId,response,digest FROM port_batches')) {
+      if (sha(row.response) !== row.digest) problems.push('Повреждён ответ адаптера · ' + row.requestId);
+    }
     return {
+      researchRuns: runs.length,
       ok: !problems.length, checkedAt: stamp(), sources: db.selectValue('SELECT count(*) FROM sources'),
       originals: ids.length, snapshots: snapshots.length, orphaned, problems
     };
@@ -265,7 +301,7 @@ export class LocalWorkspace {
   }
 }
 
-function reportMarkdown({ study, asOf, manifest, claims, runs }, created, digest) {
+function reportMarkdown({ study, asOf, manifest, claims, runs, reviews, discovery }, created, digest) {
   const inline = value => String(value ?? '').replace(/[\\`*_{}\[\]<>#!|]/g, '\\$&');
   const line = value => inline(value).replace(/[\r\n]+/g, ' ');
   const quote = value => String(value ?? '').split('\n').map(part => '> ' + inline(part)).join('\n');
@@ -286,6 +322,16 @@ function reportMarkdown({ study, asOf, manifest, claims, runs }, created, digest
         ref.url ? 'Источник · ' + line(ref.url) : '');
     }
   }
+  if (reviews.length) lines.push('## Принятые проверки лаборатории');
+  for (const review of reviews) {
+    lines.push('### ' + line(review.plan.title), 'Запуск ' + line(review.runId) + ' · SHA-256 `' + review.signature + '`',
+      'Альтернатива · ' + line(review.plan.alternative), 'Следующая проверка · ' + line(review.result.next),
+      ...review.result.concerns.map(item => '- ' + line(item)),
+      ...review.searches.map(search => '- Поиск «' + line(search.query) + '» · ' + search.hits.length + ' фрагм.'));
+  }
+  if (discovery.length) lines.push('## Поиск новых публикаций', ...discovery.map(event =>
+    '- ' + line(event.route) + ' · ' + line(event.query) + ' · ' + line(event.occurredAt) +
+    (event.error ? ' · ' + line(event.error) : ' · просмотрено ' + event.screened + ' · новых ' + event.added)));
   lines.push('## Ограничения', ...study.limitations.map(item => '- ' + line(item)),
     '## Снимок корпуса', ...manifest.map(item => '- ' + line(item.id) + ' · версия ' +
       item.version + ' · SHA-256 текста `' + item.projectionSha256 + '`' +

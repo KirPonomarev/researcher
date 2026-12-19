@@ -315,7 +315,7 @@ export class StudyIndex {
     ]);
   }
 
-  createClaim(input) {
+  createClaim(input, { onCreate } = {}) {
     const id = input.id ?? crypto.randomUUID();
     if (typeof id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,80}$/i.test(id)) {
       throw new Error('Недопустимый идентификатор утверждения.');
@@ -336,6 +336,7 @@ export class StudyIndex {
       this.writeClaim(claim);
       this.insertRevision(id, 1, { revisionDate, verdict: 'unproven', reasoning, evidence: [], actor: input.actor });
       this.logAction({ kind: 'claim-created', claimId: id, actor: input.actor, note: claim.question });
+      onCreate?.(claim);
     });
     return this.claims().find(item => item.id === id);
   }

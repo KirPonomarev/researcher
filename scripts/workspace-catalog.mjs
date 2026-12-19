@@ -34,7 +34,8 @@ function emptyCorpus(id, input) {
 
 export class WorkspaceCatalog {
   #opened = new Map();
-  constructor({ directory, seedDirectory = join(directory, 'wolf-study'), seedCorpus, artifacts }) {
+  constructor({ directory, seedDirectory = join(directory, 'wolf-study'), seedCorpus, artifacts, router, ports, lookup }) {
+    this.dependencies = { router, ports, lookup };
     this.root = join(directory, 'studies');
     this.seedDirectory = seedDirectory;
     this.seedCorpus = seedCorpus;
@@ -64,7 +65,7 @@ export class WorkspaceCatalog {
     const path = join(directory, descriptorName);
     if (!seed && !existsSync(path)) throw new WorkspaceError('Исследование не найдено.', 404);
     const corpus = seed ? this.seedCorpus : JSON.parse(readFileSync(path, 'utf8'));
-    const workspace = new LocalWorkspace({ directory, corpus, artifacts: this.artifacts, workspaceId: id });
+    const workspace = new LocalWorkspace({ directory, corpus, artifacts: this.artifacts, workspaceId: id, ...this.dependencies });
     this.#opened.set(id, workspace);
     return workspace;
   }
@@ -82,6 +83,9 @@ export class WorkspaceCatalog {
     const { payload } = validated;
     const sourceStudy = settings(payload.study);
     const corpus = emptyCorpus(id, { ...sourceStudy, title: (sourceStudy.title + ' · восстановлено').slice(0, 180) });
+    for (const key of ['hypotheses','sourceFacts']) {
+      if (payload.study[key]) corpus.study[key] = structuredClone(payload.study[key]);
+    }
     corpus.study.snapshot = payload.study.snapshot ?? corpus.study.snapshot;
     corpus.case.snapshotDate = payload.case?.snapshotDate ?? corpus.case.snapshotDate;
     corpus.case.defaultQuery = typeof payload.case?.defaultQuery === 'string' ? payload.case.defaultQuery.slice(0, 256) : '';
@@ -98,6 +102,7 @@ export class WorkspaceCatalog {
       try {
         if (backup) {
           counts = restoreBackup(workspace, backup);
+          workspace.correctSeedSite();
           if (!workspace.verify().ok) throw new WorkspaceError('Восстановленное дело не прошло проверку.');
         }
         writeFileSync(join(stage, descriptorName), JSON.stringify(corpus, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
@@ -109,6 +114,17 @@ export class WorkspaceCatalog {
     } catch (error) {
       rmSync(stage, { recursive: true, force: true });
       throw error;
+    }
+  }
+
+  async tick() {
+    for (const workspace of this.#opened.values()) {
+      try {
+        await workspace.lab.recoverLocal();
+        await workspace.monitor.tick();
+      } catch (error) {
+        console.warn('Опрос завершился ошибкой ·', error.message);
+      }
     }
   }
 

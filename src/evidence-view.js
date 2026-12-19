@@ -167,6 +167,7 @@ export function renderEvidence(engine, state) {
           ${asOf ? '<button type="button" class="button button-quiet" data-action="clear-date">Текущий срез</button>' : ''}
         </div>
         <div class="toolbar study-actions">
+          ${!asOf ? '<button type="button" class="button" data-view="lab">Лаборатория</button>' : ''}
           <button type="button" class="button button-quiet" data-action="show-coverage">Журнал и архив</button>
           ${claims.length ? '<button type="button" class="button button-primary" data-action="export-study">Выпустить досье</button>' : ''}
         </div>

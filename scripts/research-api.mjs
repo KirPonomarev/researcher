@@ -50,7 +50,7 @@ export async function researchApi(catalog, request, response, url, origin) {
       const body = await input(request, backupLimit);
       return json(response, catalog.restore(body.backup ?? body), 201);
     }
-    if (request.method === 'GET' && resource === 'ports' && !id) return json(response, offlinePorts.status());
+    if (request.method === 'GET' && resource === 'ports' && !id) return json(response, (catalog.dependencies?.ports ?? offlinePorts).status());
     if (request.method === 'GET' && resource === 'workspace' && !id) {
       try {
         return json(response, catalog.open(url.searchParams.get('workspace')).bundle());
@@ -61,8 +61,11 @@ export async function researchApi(catalog, request, response, url, origin) {
     }
     const workspace = catalog.open(url.searchParams.get('workspace'));
     if (request.method === 'GET') {
+      if (resource === 'lab' && !id) return json(response, workspace.lab.summary());
+      if (resource === 'runs' && id && !action) return json(response, workspace.lab.store.read(id));
+      if (resource === 'monitor' && !id) return json(response, workspace.monitor.summary());
       if (resource === 'claims' && !id) return json(response, workspace.study.claims({ asOf }));
-      if (resource === 'coverage' && !id) return json(response, { ...workspace.archiveSummary(), ports: offlinePorts.status() });
+      if (resource === 'coverage' && !id) return json(response, { ...workspace.archiveSummary(), ports: workspace.bridge.ports.status() });
       if (resource === 'verify' && !id) return json(response, workspace.verify());
       if (resource === 'backup' && !id) return json(response, exportBackup(workspace));
       if (resource === 'intake' && id && !action) return json(response, workspace.intake(id));
@@ -80,6 +83,22 @@ export async function researchApi(catalog, request, response, url, origin) {
     }
     if (request.method === 'POST') {
       const payload = await input(request);
+      if (resource === 'protocol' && id && !action) return json(response, workspace.lab.savePlan(id, payload));
+      if (resource === 'runs' && !id) {
+        const runId = workspace.lab.prepare(payload);
+        return json(response, await workspace.lab.execute(runId), 201);
+      }
+      if (resource === 'runs' && action === 'resume') return json(response, await workspace.lab.execute(id));
+      if (resource === 'runs' && action === 'replay') return json(response, await workspace.lab.replay(id));
+      if (resource === 'runs' && action === 'accept') return json(response, workspace.lab.accept(id, payload));
+      if (resource === 'discover' && !id) return json(response, await workspace.monitor.search(payload));
+      if (resource === 'screen' && id && !action) return json(response, workspace.monitor.screen(id, payload));
+      if (resource === 'watches' && !id) {
+        workspace.monitor.subscribe(payload);
+        await workspace.monitor.tick();
+        return json(response, workspace.monitor.summary(), 201);
+      }
+      if (resource === 'watches' && action === 'pause') return json(response, workspace.monitor.pause(id));
       if (resource === 'search' && !id) return json(response, workspace.recordSearch(payload));
       if (resource === 'intake' && !id) return json(response, await workspace.startIntake(payload));
       if (resource === 'intake' && id && action === 'begin') {
@@ -94,9 +113,11 @@ export async function researchApi(catalog, request, response, url, origin) {
         return json(response, { ok: true });
       }
       if (resource === 'claims' && !id) return json(response, workspace.study.createClaim(payload), 201);
+      if (resource === 'claims' && id && action === 'derive') return json(response, workspace.lab.derive(id,payload),201);
       if (resource === 'actions' && !id) return json(response, workspace.study.logAction(payload), 201);
       if (resource === 'lineage' && !id) return json(response, workspace.study.linkSource(payload), 201);
       if (resource === 'bibliography' && id && !action) return json(response, workspace.study.setBibliography(id, payload));
+      if (resource === 'ports' && id && action === 'poll') return json(response, await workspace.bridge.poll(id,payload));
       if (resource === 'ports' && id && action === 'preview') {
         return json(response, workspace.recordPreview(await fixturePorts.run(id, {
           workspaceId: workspace.workspaceId, question: payload.question ?? workspace.corpus.study.question,

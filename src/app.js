@@ -4,6 +4,7 @@ import { openStorage } from './storage.js';
 import { extractPages, inspectFile } from './import.js';
 import { esc, sourceDialog, views } from './views.js';
 import { renderEvidence } from './evidence-view.js';
+import { laboratoryUI } from './lab-client.js';
 import { reviewDialog, coverageDialog, verificationDialog } from './local-dialogs.js';
 import { api, apiURL, asBase64, loadCorpus } from './local-client.js';
 import { claimForm, journalForm, lineageForm, portPreviewDialog, renderIntegrations, renderJournal, restoreForm, welcomeView, workspaceForm } from './workspace-view.js';
@@ -14,8 +15,10 @@ const dialogBody = document.querySelector('#dialog-body');
 const appStatus = document.querySelector('#app-status');
 const toast = document.querySelector('#toast');
 const workspacePicker = document.querySelector('#workspace-picker');
+const mobileNav = document.querySelector('#mobile-nav');
 
 let engine;
+let laboratory;
 let storage;
 let toastTimer;
 let dialogSource;
@@ -34,8 +37,8 @@ const state = {
 
 const view = () => {
   const name = location.hash.slice(1).split('/')[0];
-  if (localWorkspace && !name) return 'evidence';
-  if (localWorkspace && ['evidence', 'journal', 'integrations'].includes(name)) return name;
+  if (localWorkspace && !name) return 'lab';
+  if (localWorkspace && ['lab', 'monitor', 'evidence', 'journal', 'integrations'].includes(name)) return name;
   return Object.hasOwn(views, name) ? name : 'search';
 };
 const today = () => new Date().toISOString().slice(0, 10);
@@ -74,6 +77,7 @@ function render(focus = false) {
   if (!engine) return;
   const current = view();
   if (current === 'evidence') root.innerHTML = renderEvidence(engine, state);
+  else if (['lab','monitor'].includes(current)) root.innerHTML = laboratory.show();
   else if (current === 'journal') root.innerHTML = renderJournal(engine, state, overview);
   else if (current === 'integrations') root.innerHTML = renderIntegrations(overview);
   else root.innerHTML = views[current](engine, state);
@@ -86,6 +90,7 @@ function render(focus = false) {
     else button.removeAttribute('aria-current');
   }
   updateStatus();
+  if (localWorkspace) mobileNav.value = current;
   if (focus) {
     root.focus({ preventScroll: true });
     window.scrollTo(0, 0);
@@ -128,6 +133,7 @@ async function loadWorkspaces() {
 }
 
 function invalidateOverview() {
+  laboratory?.invalidate();
   overview.data = null;
   overview.error = '';
 }
@@ -185,6 +191,8 @@ function openGuide() {
   if (localWorkspace) {
     openDialog(`<h2 id="dialog-title">Как пользоваться</h2>
       <ol class="guide-list">
+        <li>В лаборатории задайте альтернативу и проверяемый исход. Нажмите «Проверить гипотезу» и изучите разбор.</li>
+        <li>На вкладке «Устойчивость» временно исключите работу. В мониторинге можно найти публикации и отобрать карточки.</li>
         <li>Откройте доказательства и выберите отдельное утверждение.</li>
         <li>Сопоставьте объяснение, ограничения и точные фрагменты источников.</li>
         <li>Найдите дополнительные материалы или импортируйте свой документ. Затем добавьте свидетельство в карточку и сохраните редакцию.</li>
@@ -569,12 +577,14 @@ async function submitWorkspaceAction(form) {
         return;
       }
       case 'claim-form': {
-        const claim = await api('claims', {
+        const path = form.dataset.parent ? 'claims/' + form.dataset.parent + '/derive' : 'claims';
+        const claim = await api(path, {
           question: get('question'), statement: get('statement'), category: get('category') || undefined,
           horizon: get('horizon') || undefined, reasoning: get('reasoning') || undefined
         });
         claimRows = [...claimRows, claim];
         state.claimId = claim.id;
+        laboratory?.select(claim.id);
         historicalDate = '';
         historicalRows = [];
         state.asOf = '';
@@ -692,7 +702,7 @@ document.addEventListener('click', event => {
     case 'guide': openGuide(); break;
     case 'create-workspace': if (localWorkspace && !importBusy) openDialog(workspaceForm()); break;
     case 'select-workspace': if (localWorkspace) goToWorkspace(id); break;
-    case 'create-claim': if (localWorkspace && !state.asOf) openDialog(claimForm()); break;
+    case 'create-claim': if (localWorkspace && (!state.asOf || view() === 'lab')) openDialog(claimForm()); break;
     case 'log-action': if (localWorkspace) openDialog(journalForm(engine.sources().map(source => engine.source(source.id)), claimRows, '')); break;
     case 'link-source': if (localWorkspace) openDialog(lineageForm(engine.sources())); break;
     case 'backup-workspace': if (localWorkspace) void downloadBackup(target); break;
@@ -789,6 +799,7 @@ document.addEventListener('submit', event => {
 
 dialog.addEventListener('close', () => { dialogSource = null; });
 window.addEventListener('hashchange', () => {
+  if (laboratory && ['lab','monitor'].includes(view())) laboratory.invalidate();
   if (location.hash !== '#view-root') render(true);
 });
 
@@ -816,12 +827,28 @@ async function start() {
       state.localResearch = true;
       engine.study = corpus.study;
       engine.claims = ({ asOf } = {}) => asOf ? historicalClaims(asOf) : claimRows;
-      for (const section of ['evidence', 'journal', 'integrations']) {
+      laboratory = laboratoryUI({ root, dialog, engine: () => engine, render, view, navigate, openDialog,
+        announce, download,
+        selectClaim(id) { state.claimId = id; state.asOf = ''; },
+        updateClaim(claim) {
+          claimRows = claimRows.map(row => row.id === claim.id ? claim : row);
+          state.claimId = claim.id;
+          historicalDate = '';
+          historicalRows = [];
+          invalidateOverview();
+        }
+      });
+      for (const section of ['lab', 'monitor', 'evidence', 'journal', 'integrations']) {
         document.querySelector('[data-view="' + section + '"]').hidden = false;
       }
+      updateStatus();
+      mobileNav.replaceChildren(...[...document.querySelectorAll('.navigation [data-view]')].map(button =>
+        new Option(button.textContent.trim(), button.dataset.view)));
+      mobileNav.hidden = false;
+      mobileNav.addEventListener('change', () => navigate(mobileNav.value));
       document.querySelector('#workspace-switch').hidden = false;
-      document.querySelector('.brand').href = '#evidence';
-      document.querySelector('.brand').setAttribute('aria-label', 'Ресерчер, доказательства');
+      document.querySelector('.brand').href = '#lab';
+      document.querySelector('.brand').setAttribute('aria-label', 'Ресерчер, лаборатория');
       document.querySelector('.workspace-label').textContent = 'Исследовательское дело';
       document.querySelector('.workspace-name').textContent = corpus.case.title;
       if (!workspaceParam()) {

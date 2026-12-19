@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url';
 
 const base = fileURLToPath(new URL('../dist', import.meta.url));
 const research = process.argv.includes('--research');
-const port = Number(process.env.RESEARCHER_PORT ?? (research ? 4182 : 4173));
-const origin = 'http://127.0.0.1:' + port;
+let port = Number(process.env.RESEARCHER_PORT ?? (research ? 4182 : 4173));
+let origin;
 let catalog;
 let researchApi;
 if (research) {
@@ -16,7 +16,7 @@ if (research) {
     readFile(new URL('../data/wolves.json', import.meta.url), 'utf8').then(JSON.parse)
   ]);
   researchApi = api.researchApi;
-  const directory = process.env.RESEARCHER_WORKSPACE ?? fileURLToPath(new URL('../.researcher/', import.meta.url));
+  const directory = process.env.RESEARCHER_HOME ?? process.env.RESEARCHER_WORKSPACE ?? fileURLToPath(new URL('../.researcher/', import.meta.url));
   catalog = new WorkspaceCatalog({
     directory, seedCorpus: process.env.RESEARCHER_EMPTY === '1' ? null : corpus,
     seedDirectory: process.env.RESEARCHER_WORKSPACE,
@@ -26,7 +26,7 @@ if (research) {
 const types = {
   '.html': 'text/html;charset=utf-8', '.css': 'text/css;charset=utf-8',
   '.mjs': 'application/javascript;charset=utf-8', '.js': 'application/javascript;charset=utf-8',
-  '.json': 'application/json;charset=utf-8', '.wasm': 'application/wasm', '.png': 'image/png'
+  '.json': 'application/json;charset=utf-8', '.wasm': 'application/wasm', '.png': 'image/png', '.svg': 'image/svg+xml'
 };
 
 const server = createServer(async (request, response) => {
@@ -65,10 +65,23 @@ const server = createServer(async (request, response) => {
     response.writeHead(404).end();
   }
 });
-server.listen(port, '127.0.0.1', () => console.log('Ресерчер · http://127.0.0.1:' + port));
-for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.once(signal, () => {
-    server.close(() => catalog?.close());
-    server.closeIdleConnections();
-  });
+const timer = catalog && setInterval(() => void catalog.tick(), 30000);
+server.listen(port, '127.0.0.1', () => {
+  port = server.address().port;
+  origin = 'http://127.0.0.1:' + port;
+  console.log('Ресерчер · ' + origin);
+});
+let stopping = false;
+function shutdown() {
+  if (stopping) return;
+  stopping = true;
+  clearInterval(timer);
+  server.close(() => catalog?.close());
+  server.closeIdleConnections();
+  process.stdin.pause();
+}
+for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, shutdown);
+if (process.argv.includes('--desktop')) {
+  process.stdin.once('end', shutdown);
+  process.stdin.resume();
 }

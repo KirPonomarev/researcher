@@ -233,7 +233,7 @@ export function renderIntegrations(overview) {
   return `<article class="study-view">
     <header class="page-intro study-intro">
       <h1 class="page-title">Интеграции</h1>
-      <p class="page-description">Исследование работает на этом компьютере. Подключения к внешним системам выключены.</p>
+      <p class="page-description">Исследование работает на этом компьютере. Литературный поиск Europe PMC доступен в мониторинге по разрешению.</p>
     </header>
     <dl class="capability-list">
       ${items.map(port => {
@@ -241,7 +241,7 @@ export function renderIntegrations(overview) {
         const title = port.title || capabilities[id]?.title || id;
         const description = port.stage || capabilities[id]?.stage;
         return `<div class="capability-row">
-          <dt><strong>${esc(title)}</strong><span class="capability-status">Выключено</span></dt>
+          <dt><strong>${esc(title)}</strong><span class="capability-status">${port.enabled ? 'Настроено' : 'Выключено'}</span></dt>
           <dd>
             ${description ? `<p>${esc(description)}</p>` : ''}
             ${port.scope ? `<p class="metadata">Область доступа · ${esc(port.scope)}</p>` : ''}

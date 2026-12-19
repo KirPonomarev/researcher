@@ -6,7 +6,9 @@
   <meta name="theme-color" content="#f7f8f4">
   <meta name="description" content="Ресерчер помогает искать по документам, сверять источники и собирать исследовательские досье.">
   <title>Ресерчер · Рабочее пространство</title>
+  <link rel="icon" href="./src/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./src/lab.css">
   <script type="module" src="./src/app.js"></script>
 </head>
 <body>
@@ -17,11 +19,14 @@
         <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
         <span>Ресерчер</span>
       </a>
+      <select id="mobile-nav" aria-label="Раздел исследования" hidden></select>
       <nav class="navigation" aria-label="Разделы «Ресерчера»">
         <span class="nav-caption" aria-hidden="true">Рабочее пространство</span>
+        <button type="button" class="nav-button" data-view="lab" hidden><svg class="nav-icon" viewBox="0 0 18 18" aria-hidden="true"><path d="M6 2h6m-5 0v5l-4 7q-1 2 1 2h10q2 0 1-2l-4-7V2M5 11h8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>Лаборатория</button>
         <button type="button" class="nav-button" data-view="evidence" hidden><span class="nav-icon icon-dossier" aria-hidden="true"></span>Доказательства</button>
         <button type="button" class="nav-button" data-view="search" aria-current="page"><span class="nav-icon icon-search" aria-hidden="true"></span>Поиск</button>
         <button type="button" class="nav-button" data-view="sources"><span class="nav-icon icon-source" aria-hidden="true"></span>Источники</button>
+        <button type="button" class="nav-button" data-view="monitor" hidden><svg class="nav-icon" viewBox="0 0 18 18" aria-hidden="true"><path d="M1 10h4l3-7 3 12 2-5h4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>Мониторинг</button>
         <button type="button" class="nav-button" data-view="entities"><span class="nav-icon icon-entities" aria-hidden="true"></span>Сущности</button>
         <button type="button" class="nav-button" data-view="relations"><span class="nav-icon icon-relations" aria-hidden="true"></span>Связи</button>
         <button type="button" class="nav-button" data-view="timeline"><span class="nav-icon icon-timeline" aria-hidden="true"></span>Хронология</button>

@@ -1,12 +1,15 @@
 import { WorkspaceError, digestPattern, now, putOriginal, sha } from './workspace-primitives.mjs';
+import { labTables } from '../research-core/ledger.mjs';
+import { monitorTables } from '../research-core/monitor.mjs';
 
 export const backupLimit = 64 * 1024 * 1024;
 const format = 'researcher-workspace';
-const order = [
+const legacyOrder = [
   'sources', 'pages', 'entities', 'relations', 'events', 'evidence',
   'claims', 'claim_revisions', 'study_bibliography', 'study_source_links', 'claim_evidence', 'study_actions',
   'intake', 'intake_pages', 'intake_attempts', 'search_runs', 'study_reports', 'port_previews'
 ];
+const order = [...legacyOrder, ...labTables, ...monitorTables];
 
 function blobIds(tables) {
   return [...new Set([
@@ -28,7 +31,7 @@ export function exportBackup(workspace) {
     return { digest, bytes: original.toString('base64') };
   });
   const payload = {
-    format, version: 1, createdAt: now(), workspaceId: workspace.workspaceId,
+    format, version: 2, createdAt: now(), workspaceId: workspace.workspaceId,
     case: workspace.corpus.case, study: workspace.corpus.study, tables, originals
   };
   const canonical = JSON.stringify(payload);
@@ -41,17 +44,18 @@ export function exportBackup(workspace) {
 export function validateBackup(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new WorkspaceError('Недопустимый архив.');
   const { payload, sha256 } = input;
-  if (payload?.format !== format || payload.version !== 1 || !digestPattern.test(sha256 ?? '')
+  if (payload?.format !== format || ![1,2].includes(payload.version) || !digestPattern.test(sha256 ?? '')
     || !payload.study || !payload.case || !payload.tables || !Array.isArray(payload.originals)) {
     throw new WorkspaceError('Формат архивной копии не поддерживается.');
   }
   const canonical = JSON.stringify(payload);
   if (Buffer.byteLength(canonical) > backupLimit) throw new WorkspaceError('Архив превышает лимит.', 413);
   if (sha(canonical) !== sha256) throw new WorkspaceError('Контрольная сумма пакета не совпадает.');
-  if (Object.keys(payload.tables).length !== order.length || !order.every(table => Array.isArray(payload.tables[table]))) {
+  const expectedTables = payload.version === 1 ? legacyOrder : order;
+  if (Object.keys(payload.tables).length !== expectedTables.length || !expectedTables.every(table => Array.isArray(payload.tables[table]))) {
     throw new WorkspaceError('Архив не содержит полного набора таблиц.');
   }
-  for (const table of order) {
+  for (const table of expectedTables) {
     if (payload.tables[table].some(row => !row || Array.isArray(row) || typeof row !== 'object')) {
       throw new WorkspaceError('Архив содержит некорректные записи.');
     }
@@ -93,9 +97,11 @@ export function restoreBackup(workspace, validated) {
   for (const [digest, bytes] of originals) putOriginal(workspace.blobs, digest, bytes);
   db.transaction(() => {
     db.exec('PRAGMA defer_foreign_keys = ON');
-    for (const name of order) loadTable(db, name, payload.tables[name]);
+    for (const name of order) loadTable(db, name, payload.tables[name] ?? []);
     db.exec(`
       UPDATE intake_attempts SET state = 'expired', expires = 0 WHERE state = 'running';
+      UPDATE lab_runs SET token=NULL, expires=0, state='waiting' WHERE state IN ('running','pending');
+      UPDATE watch_queries SET enabled=0;
       INSERT INTO search_index(rowid, title, text)
       SELECT p.id, s.title, p.text FROM pages p JOIN sources s ON s.id = p.sourceId;
     `);

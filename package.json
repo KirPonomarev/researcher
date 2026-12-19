@@ -1,12 +1,16 @@
 {
   "name": "researcher",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
     "start": "npm run build && node scripts/serve.mjs",
     "research": "npm run build && node scripts/serve.mjs --research",
+    "evaluate": "node scripts/evaluate.mjs",
+    "test:ui": "npm run build && node scripts/ui-check.mjs",
+    "test:mac": "node scripts/mac/verify.mjs",
+    "mac": "npm run build && node scripts/mac/build.mjs",
     "test": "node --test"
   },
   "engines": {
@@ -18,5 +22,8 @@
     "@tesseract.js-data/rus": "1.0.0",
     "pdfjs-dist": "6.5.438",
     "tesseract.js": "7.0.0"
+  },
+  "devDependencies": {
+    "playwright": "^1.66.1"
   }
 }
