@@ -86,7 +86,7 @@ test('Вход доступен только человеку по ссылке 
   assert.match(sent.at(-1).body,/2026-01-09 09:05 UTC/);
   assert.equal(sent.at(-1).buttons,undefined);
   assert.match(sent.at(-1).body,/5, 10, 15 или 30/);
-  assert.match(sent.at(-1).body,/Найду источники и сверю цитаты/);
+  assert.match(sent.at(-1).body,/DeepSeek расшифрует запись и найдёт источники/);
   assert.match(sent.at(-1).body,/Владелец видит имя и статистику.*\/forget/);
   await click(guest,'admin:close');
   await command(guest,'/close');

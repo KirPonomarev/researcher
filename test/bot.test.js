@@ -404,9 +404,11 @@ test('Приветствие и справка без кнопок, интерв
   assert.equal(sent.at(-1).buttons,undefined);
   const intro = sent.at(-1).body;
   assert.ok(intro.length < 500);
-  assert.match(intro,/текстом или голосом/);
-  assert.match(intro,/«Углубить» и «Оспорить».*Исследователь.*Критик.*Методолог.*Арбитр/s);
-  assert.match(intro,/Одна модель DeepSeek.*вызов API/);
+  assert.match(intro,/текстом или голосом.*DeepSeek расшифрует запись/);
+  assert.match(intro,/«Углубить» — расширить поиск/);
+  assert.match(intro,/«Оспорить» — найти контраргументы/);
+  assert.match(intro,/Критический контур.*Исследователь.*критик.*Методолог.*Арбитр/s);
+  assert.match(intro,/Роутер.*разные LLM.*В боте.*отдельные вызовы API одной модели DeepSeek Flash/);
   assert.match(intro,/PDF или TXT/);
   assert.match(intro,/Не отправляйте конфиденциальные данные/);
   assert.match(sent.at(-1).body,/5, 10, 15 или 30/);
