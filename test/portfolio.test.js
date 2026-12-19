@@ -86,13 +86,15 @@ test('Вход доступен только человеку по ссылке 
   assert.match(sent.at(-1).body,/2026-01-09 09:05 UTC/);
   assert.equal(sent.at(-1).buttons,undefined);
   assert.match(sent.at(-1).body,/5, 10, 15 или 30/);
-  assert.match(sent.at(-1).body,/DeepSeek расшифрует запись и найдёт источники/);
+  const guestIntro = sent.at(-1).body;
+  assert.match(guestIntro,/DeepSeek расшифровывает голосовое сообщение/);
   assert.match(sent.at(-1).body,/Владелец видит имя и статистику.*\/forget/);
   await click(guest,'admin:close');
   await command(guest,'/close');
   assert.equal(p.visitors.enabled,true);
   await command(owner,invite);
   assert.equal(sent.at(-1).buttons,undefined);
+  assert.equal(guestIntro.split('\n\nДоступ до ')[0],sent.at(-1).body);
   await command(owner,'/portfolio');
   assert.match(sent.at(-1).body,/TestBot\?start=portfolio/);
   assert.equal(p.visitors.byChat(owner),undefined);

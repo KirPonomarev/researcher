@@ -68,9 +68,9 @@ function fixture(t, options = {}) {
       this.menu = commands;
     },
     async prompt(owner, body) { return this.send(owner, body); },
-    async send(owner, body, buttons) {
+    async send(owner, body, buttons, entities) {
       assert.equal(owner, 123);
-      sent.push({ body, buttons, id:++counter });
+      sent.push({ body, buttons, entities, id:++counter });
       return { message_id:counter };
     },
     async edit(owner,id,body,buttons) {
@@ -403,18 +403,22 @@ test('Приветствие и справка без кнопок, интерв
   await bot.accept(message('/start'));
   assert.equal(sent.at(-1).buttons,undefined);
   const intro = sent.at(-1).body;
-  assert.ok(intro.length < 500);
-  assert.match(intro,/текстом или голосом.*DeepSeek расшифрует запись/);
-  assert.match(intro,/«Углубить» — расширить поиск/);
-  assert.match(intro,/«Оспорить» — найти контраргументы/);
-  assert.match(intro,/Критический контур.*Исследователь.*критик.*Методолог.*Арбитр/s);
-  assert.match(intro,/Роутер.*разные LLM.*В боте.*отдельные вызовы API одной модели DeepSeek Flash/);
-  assert.match(intro,/PDF или TXT/);
-  assert.match(intro,/Не отправляйте конфиденциальные данные/);
-  assert.match(sent.at(-1).body,/5, 10, 15 или 30/);
+  assert.match(intro,/Задайте вопрос текстом или голосом.*краткую сводку/);
+  assert.match(intro,/углубить — изучить тему подробнее.*оспорить — найти аргументы против/);
+  assert.match(intro,/DeepSeek расшифровывает голосовое сообщение/);
+  assert.match(intro,/четыре ИИ-агента.*Исследователь.*Критик.*Методолог.*Арбитр/s);
+  assert.match(intro,/Каждую роль может выполнять отдельная нейросеть/);
+  assert.doesNotMatch(intro,/все роли выполняет DeepSeek|одной модели|Роутер|\*\*/i);
+  assert.match(intro,/5, 10, 15 или 30 минут.*новые факты/);
+  assert.match(intro,/Полный отчёт доступен в чате, PDF и TXT\.$/);
+  assert.deepEqual(sent.at(-1).entities.map(({type,offset,length}) => {
+    assert.equal(type,'bold');
+    return intro.slice(offset,offset+length);
+  }),['Ресерчер','углубить','оспорить','Как это работает','Следить']);
   await bot.accept(message('/help',2));
   assert.equal(sent.at(-1).buttons,undefined);
   assert.match(sent.at(-1).body,/PDF и TXT/);
+  assert.match(sent.at(-1).body,/Не передавайте конфиденциальные данные/);
   await bot.accept(message('/watch 2 минут Новости',3));
   assert.match(sent.at(-1).body,/Выберите/);
   assert.equal(bot.state.recent().length,0);

@@ -1,6 +1,6 @@
 import { sha } from '../scripts/workspace-primitives.mjs';
 import { research, formatReport } from './research.mjs';
-import { actions, progress, welcome, intervalPicker, periods } from './guide.mjs';
+import { actions, progress, welcome, welcomeEntities, intervalPicker, periods } from './guide.mjs';
 import { reading, requestedFile, requestedPage, summary } from './reading.mjs';
 import { splitVoice, ServiceError } from './transport.mjs';
 
@@ -34,6 +34,10 @@ const renderPdf = async report => (await import('./pdf.mjs')).reportPdf(report);
 export class Editor {
   constructor({ state, tg, ds, pairingHash, channel, ffmpeg, guest, pdf = renderPdf }) {
     Object.assign(this, { state, tg, ds, pairingHash, channel, ffmpeg, guest, pdf });
+  }
+
+  greet(owner) {
+    return this.tg.send(owner,welcome(this.guest),undefined,welcomeEntities);
   }
 
   async ask(owner, cmd, minutes) {
@@ -130,7 +134,7 @@ export class Editor {
       if (!cb && personal && /^\/start [a-f0-9]{48}$/.test(text) && sha(text.slice(7)) === this.pairingHash) {
         s.set('owner', chat.id);
         await this.tg.setCommands(chat.id, menu).catch(() => console.warn('Telegram · меню недоступно'));
-        await this.tg.send(chat.id, welcome());
+        await this.greet(chat.id);
       }
       return;
     }
@@ -205,7 +209,7 @@ export class Editor {
     }
     if (cmd === 'start') {
       if (this.guest) await this.tg.setCommands(owner,menu).catch(() => console.warn('Telegram · меню гостя недоступно'));
-      return send(welcome(this.guest));
+      return this.greet(owner);
     }
     if (cmd === 'help') return send(help + (this.guest ? '\n\nДоступ до ' + this.guest.deadline : ''));
     if (cmd === 'forget') {

@@ -71,8 +71,8 @@ export function telegram(token, fetcher = fetch, session) {
       chat_id, message_id, text, link_preview_options:{ is_disabled:true },
       reply_markup:{ inline_keyboard:buttons }
     }),
-    send:(chat_id, text, buttons = []) => call('sendMessage', {
-      chat_id, text, link_preview_options:{ is_disabled:true },
+    send:(chat_id, text, buttons = [], entities) => call('sendMessage', {
+      chat_id, text, entities, link_preview_options:{ is_disabled:true },
       ...(buttons.length ? { reply_markup:{ inline_keyboard:buttons } } : {})
     }),
     document(chat, report, format = 'txt') {
