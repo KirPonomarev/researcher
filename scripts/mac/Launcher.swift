@@ -8,7 +8,8 @@ final class Launcher: NSObject, NSApplicationDelegate {
     private let parent = Pipe()
     private let output = Pipe()
     private let status = NSTextField(labelWithString: "Открываем локальную базу…")
-    private let launch = NSButton(title: "Открыть лабораторию", target: nil, action: nil)
+    private let launch = NSButton(title: "Лаборатория", target: nil, action: nil)
+    private let desk = NSButton(title: "Пульт журналиста", target: nil, action: nil)
     private var window: NSWindow!
     private var address: URL?
     private var stopping = false
@@ -65,11 +66,16 @@ final class Launcher: NSObject, NSApplicationDelegate {
         }
         status.stringValue = "Работает на этом Mac · " + value
         launch.isEnabled = true
+        desk.isEnabled = true
         openLab()
     }
 
     @objc private func openLab() {
         if let address { NSWorkspace.shared.open(address) }
+    }
+
+    @objc private func openDesk() {
+        if let address { NSWorkspace.shared.open(address.appendingPathComponent("desk")) }
     }
 
     @objc private func revealFolder() {
@@ -82,7 +88,7 @@ final class Launcher: NSObject, NSApplicationDelegate {
         appMenu.addItem(withTitle: "Завершить Ресерчер", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(withTitle: "Ресерчер", action: nil, keyEquivalent: "").submenu = appMenu
         NSApp.mainMenu = menu
-        window = NSWindow(contentRect: NSRect(x:0,y:0,width:480,height:238),
+        window = NSWindow(contentRect: NSRect(x:0,y:0,width:540,height:238),
                           styleMask: [.titled,.closable,.miniaturizable], backing: .buffered, defer: false)
         window.title = "Ресерчер"
         window.isReleasedWhenClosed = false
@@ -94,8 +100,11 @@ final class Launcher: NSObject, NSApplicationDelegate {
         launch.action = #selector(openLab)
         launch.isEnabled = false
         launch.keyEquivalent = "\r"
-        let folder = NSButton(title: "Папка исследований", target: self, action: #selector(revealFolder))
-        let actions = NSStackView(views:[launch, folder])
+        desk.target = self
+        desk.action = #selector(openDesk)
+        desk.isEnabled = false
+        let folder = NSButton(title: "Папка дел", target: self, action: #selector(revealFolder))
+        let actions = NSStackView(views:[launch, desk, folder])
         let content = NSStackView(views:[heading,status,note,actions])
         content.orientation = .vertical
         content.alignment = .leading

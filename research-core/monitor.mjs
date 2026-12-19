@@ -51,6 +51,21 @@ export class Monitor {
     };
   }
 
+  changes(after = '0') {
+    if (!/^(0|[1-9][0-9]*)$/.test(after) || !Number.isSafeInteger(Number(after))) {
+      throw new WorkspaceError('Некорректная позиция очереди.');
+    }
+    const rows = this.db.selectObjects(`SELECT i.rowid AS position,i.id,i.itemKey,i.digest,i.state,i.content,
+      d.route,d.occurredAt FROM discovery_items i JOIN discovery_log d ON d.id=i.discoveryId
+      WHERE i.rowid>? ORDER BY i.rowid LIMIT 51`, [Number(after)]);
+    const items = rows.slice(0, 50).map(({ content, ...row }) => {
+      const item = JSON.parse(content);
+      if (hash(item) !== row.digest) throw new WorkspaceError('Содержимое кандидата изменено.', 409);
+      return { ...row, title: item.title, url: item.url, provider: item.provider, warning: item.warning };
+    });
+    return { items, cursor: items.length ? String(items.at(-1).position) : after, hasMore: rows.length > 50 };
+  }
+
   subscribe({ route, query, intervalMin, rerun, consent }) {
     query = queryFor(route, query);
     if (![15,60,360,1440].includes(intervalMin) || (route !== 'archive' && consent !== true)) {

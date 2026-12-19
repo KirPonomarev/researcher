@@ -21,6 +21,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm test
       - run: npm run evaluate
+      - run: npm run demo:newsroom
       - run: npm run build
       - run: node scripts/ui-check.mjs
       - uses: actions/upload-pages-artifact@v4

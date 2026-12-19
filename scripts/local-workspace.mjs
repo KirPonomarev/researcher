@@ -13,7 +13,7 @@ import { blankOrDate, day as today, digestPattern, now as stamp, putOriginal, sh
 
 export { WorkspaceError };
 
-function database(file) {
+export function database(file) {
   const native = new DatabaseSync(file);
   native.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
   return {

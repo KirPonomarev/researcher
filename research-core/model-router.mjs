@@ -18,7 +18,11 @@ export function limitsFor(options = {}) {
 // dispatch. Transport and credentials live outside a run. Never trust a model
 // to set its own tariff, identify its route or approve a revision.
 export class ModelRouter {
-  constructor({ routes = localRoutes, providers = {} } = {}) {
+  #failures = new Map();
+  constructor({ routes = localRoutes, providers = {}, profile = 'open', clock = Date.now } = {}) {
+    if (!['open', 'isolated'].includes(profile)) throw new Error('Неизвестный профиль моделей.');
+    this.clock = clock;
+    this.profile = profile;
     this.routes = structuredClone(routes);
     this.providers = new Map(Object.entries(providers));
     this.providers.set('local', {
@@ -27,8 +31,11 @@ export class ModelRouter {
     for (const role of Object.keys(instructions)) {
       const choices = this.routes[role];
       if (!Array.isArray(choices) || !choices.length || choices.length > 4 ||
-        choices.some(r => !r.model || typeof r.model !== 'string' || !this.providers.has(r.provider)
+        choices.some(r => !r.model || typeof r.model !== 'string' || typeof this.providers.get(r.provider)?.invoke !== 'function'
           || !Number.isSafeInteger(r.maxCost) || r.maxCost < 0)) throw new Error('Проверьте маршрут ' + role);
+      if (profile === 'isolated' && choices.some(r => r.provider !== 'local')) {
+        throw new Error('Для изолированной проверки разрешены только локальные правила.');
+      }
     }
   }
 
@@ -39,9 +46,15 @@ export class ModelRouter {
     if (previous) return validateResponse(input, previous);
     const routes = this.routes[input.role];
     for (const [i, route] of routes.entries()) {
+      if (this.profile === 'isolated' && route.provider !== 'local') throw new WorkspaceError('Маршрут заблокирован.', 409);
       const provider = this.providers.get(route.provider);
       const mode = provider.mode ?? 'external';
-      const attempt = ledger.start({ key, prompt, mode, ...route, started: now() });
+      if ((this.#failures.get(route.provider)?.until ?? 0) > this.clock()) {
+        if (i === routes.length - 1) throw new WorkspaceError('Провайдер временно недоступен.', 409);
+        continue;
+      }
+      const { model, maxCost } = route;
+      const attempt = ledger.start({ key, prompt, mode, model, maxCost, provider:route.provider, profile:this.profile, started: now() });
       const controller = new AbortController();
       let timer;
       let result;
@@ -67,7 +80,14 @@ export class ModelRouter {
         clearTimeout(timer);
       }
       ledger.finish(attempt, failure ?? { state: 'done', output: result });
-      if (!failure) return result;
+      if (!failure) {
+        this.#failures.delete(route.provider);
+        return result;
+      }
+      if (mode === 'external') {
+        const failures = (this.#failures.get(route.provider)?.count ?? 0) + 1;
+        this.#failures.set(route.provider, { count:failures, until:failures >= 3 ? this.clock() + 60_000 : 0 });
+      }
       if (failure.state === 'ambiguous' || i === routes.length - 1) throw new WorkspaceError(failure.error, 409);
     }
   }

@@ -38,6 +38,7 @@ try {
   };
   page.setDefaultTimeout(10000);
   page.on('pageerror', e => failures.push(e.message));
+  page.on('response', r => { if (r.status() >= 400) failures.push(r.status() + ' ' + r.url()); });
   page.on('console', m => { if (m.type()==='error') failures.push(m.text()); });
   page.on('request', req => {
     if (req.url().startsWith('http') && new URL(req.url()).origin!==origin) failures.push('external: ' + req.url());
@@ -47,7 +48,7 @@ try {
       await page.setViewportSize({width,height:990});
       const overflow = await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth);
       assert.equal(overflow,0,'Горизонтальная прокрутка · ' + name + ' · ' + width);
-      if (width <= 720) {
+      if (width <= 720 && !name.startsWith('desk')) {
         assert.ok(await el('#mobile-nav').isVisible());
         assert.equal(await el('#mobile-nav').inputValue(),page.url().split('#')[1]);
         assert.equal(await el('.navigation').isVisible(),false);
@@ -117,8 +118,47 @@ try {
   await click('[data-view="lab"]');
   await task('draft','1');
   assert.equal(await el('#claim-form [name=question]').inputValue(),'Когда открылась переправа?');
+  await click('[data-action="close-dialog"]');
+  await click('a[href="/desk"]');
+  await el('#query').waitFor();
+  await checkLayout('desk');
+  await click('#voice');
+  await el('#plan input').waitFor();
+  await click('#plan input');
+  await click('[data-action="submit"]');
+  await el('#result .verdict').waitFor();
+  assert.equal(await page.locator('#result .verdict').count(),4);
+  await click('#result summary');
+  await click('#result details details summary');
+  await el('blockquote').waitFor();
+  await checkLayout('desk-check');
+  await click('[data-example="watch"]');
+  await click('#prepare');
+  await click('[data-action="submit"]');
+  await click('[data-action="next"]');
+  await el('#result').filter({ hasText:'повторов 3' }).waitFor();
+  assert.equal(await page.locator('.reply').count(),1);
+  await click('[data-action="next"]');
+  await el('#result').filter({hasText:'изменил пресс-релиз'}).waitFor();
+  await checkLayout('desk-watch');
+  await click('[data-action="cancel"]');
+  await el('#result').filter({hasText:'Остановлено'}).waitFor();
+  await click('[data-example="isolated"]');
+  await click('#prepare');
+  await click('[data-action="submit"]');
+  await el('[data-action="approve"]').waitFor();
+  assert.equal(await page.locator('.reply').count(),0);
+  await checkLayout('desk-review');
+  await click('[data-action="approve"]');
+  await el('.reply').waitFor();
+  assert.equal(await page.locator('.reply').count(),1);
+  await click('#new');
+  await click('[data-kind="search"]');
+  await click('#prepare');
+  await click('[data-action="submit"]');
+  await el('#result summary').waitFor();
   assert.deepEqual(failures,[]);
-  console.log('Chrome · 4 раздела × 6 ширин, 2 дела, разбор, отбор RSS, дочерняя ветка и выпуск прошли без внешних запросов.');
+  console.log('Chrome · лаборатория и пульт, шесть ширин, все три сценария и поиск прошли без внешних запросов.');
 } finally {
   if (browser) await browser.close();
   if (server) { server.kill(); await serverExit; }

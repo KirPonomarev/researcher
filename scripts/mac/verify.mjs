@@ -30,6 +30,8 @@ try {
     return result;
   };
   assert.match(await (await fetch(origin)).text(), /researcher-mode/);
+  assert.match(await (await fetch(origin + '/desk')).text(), /Пульт журналиста/);
+  assert.equal((await call('v1/desk')).mode, 'local-demo');
   const data = await call('workspace');
   assert.equal(data.claimRows.length,6);
   const run = await call('runs',{});

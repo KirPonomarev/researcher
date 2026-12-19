@@ -844,8 +844,13 @@ async function start() {
       updateStatus();
       mobileNav.replaceChildren(...[...document.querySelectorAll('.navigation [data-view]')].map(button =>
         new Option(button.textContent.trim(), button.dataset.view)));
+      document.querySelector('#open-desk').hidden = false;
+      mobileNav.add(new Option('Пульт журналиста ↗', 'desk'));
       mobileNav.hidden = false;
-      mobileNav.addEventListener('change', () => navigate(mobileNav.value));
+      mobileNav.addEventListener('change', () => {
+        if (mobileNav.value === 'desk') location.assign('/desk');
+        else navigate(mobileNav.value);
+      });
       document.querySelector('#workspace-switch').hidden = false;
       document.querySelector('.brand').href = '#lab';
       document.querySelector('.brand').setAttribute('aria-label', 'Ресерчер, лаборатория');

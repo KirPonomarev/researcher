@@ -15,6 +15,29 @@ import { hash } from '../research-core/protocol.mjs';
 const corpus = JSON.parse(readFileSync(new URL('../data/wolves.json',import.meta.url)));
 const artifacts = fileURLToPath(new URL('../data/artifacts/',import.meta.url));
 const one = { ids: ['wolf-selection'], limits: { rounds: 1 } };
+
+test('Профиль запрещает внешний резерв. Три отказа дают минутную паузу без лишнего списания', async t => {
+  const routes = structuredClone(localRoutes);
+  routes.skeptic.unshift({ provider:'transport', model:'test', maxCost:0 });
+  let now = 0;
+  let calls = 0;
+  const providers = { transport:chatProvider(async () => {
+    calls++;
+    throw Object.assign(new Error('offline'), { notDelivered:true });
+  }) };
+  assert.throws(() => new ModelRouter({ routes, providers, profile:'isolated' }), /локальные/);
+  const router = new ModelRouter({ routes, providers, clock:() => now });
+  const { w } = setup(t, { router });
+  for (let i = 0; i < 4; i++) {
+    const result = await w.lab.execute(w.lab.prepare(one));
+    assert.equal(result.state, 'completed');
+    assert.equal(result.receipts.filter(r => r.provider === 'transport').length, i === 3 ? 0 : 1);
+  }
+  assert.equal(calls, 3);
+  now += 60_000;
+  await w.lab.execute(w.lab.prepare(one));
+  assert.equal(calls, 4);
+});
 function setup(t, options = {}) {
   const directory = mkdtempSync(join(tmpdir(),'research-lab-'));
   const config = { directory, corpus, artifacts, ...options };

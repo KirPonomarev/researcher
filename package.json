@@ -1,13 +1,16 @@
 {
   "name": "researcher",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
     "start": "npm run build && node scripts/serve.mjs",
     "research": "npm run build && node scripts/serve.mjs --research",
+    "newsroom": "npm run build && node scripts/serve.mjs --research --desk",
+    "demo:newsroom": "node scripts/demo-newsroom.mjs",
     "evaluate": "node scripts/evaluate.mjs",
+    "demo:check": "node scripts/demo-check.mjs",
     "test:ui": "npm run build && node scripts/ui-check.mjs",
     "test:mac": "node scripts/mac/verify.mjs",
     "mac": "npm run build && node scripts/mac/build.mjs",

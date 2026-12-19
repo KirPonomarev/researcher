@@ -1,6 +1,7 @@
 import { WorkspaceError } from './workspace-primitives.mjs';
 import { backupLimit, exportBackup } from './workspace-backup.mjs';
 import { fixturePorts, offlinePorts } from './research-ports.mjs';
+import { executeCheck, getCheck, submitCheck } from '../research-core/checks.mjs';
 
 async function input(request, maxBytes = 14_500_000) {
   if (request.headers['content-type']?.split(';')[0] !== 'application/json') {
@@ -30,7 +31,74 @@ function json(response, value, status = 200) {
   }).end(JSON.stringify(value));
 }
 
-export async function researchApi(catalog, request, response, url, origin) {
+async function checkApi(catalog, request, response, url, origin) {
+  try {
+    if (request.headers.origin && request.headers.origin !== origin) {
+      throw new WorkspaceError('Запрос из другого приложения отклонён.', 403);
+    }
+    const match = url.pathname.match(/^\/api\/v1\/checks(?:\/([\w-]+)(\/run)?)?$/);
+    const claims = url.pathname === '/api/v1/claims' && request.method === 'GET';
+    const candidates = url.pathname === '/api/v1/candidates' && request.method === 'GET';
+    const [, id, execute] = match ?? [];
+    const submit = match && !id && request.method === 'POST';
+    const read = id && !execute && request.method === 'GET';
+    const run = execute && request.method === 'POST';
+    if (!claims && !candidates && !submit && !read && !run) throw new WorkspaceError('Действие не найдено.', 404);
+    const workspaceId = url.searchParams.get('workspace');
+    if (!workspaceId) throw new WorkspaceError('Укажите идентификатор дела.');
+    const workspace = catalog.open(workspaceId);
+    if (claims) {
+      const items = workspace.study.claims().map(({ id, question, statement, revision }) => (
+        { id, question, statement, revision }
+      ));
+      return json(response, { version: 1, workspaceId, claims: items });
+    }
+    if (candidates) {
+      return json(response, { version: 1, workspaceId, ...workspace.monitor.changes(url.searchParams.get('after') ?? '0') });
+    }
+    if (read) return json(response, getCheck(workspace, id));
+    const body = await input(request, 4096);
+    if (submit) {
+      const created = submitCheck(workspace, body);
+      return json(response, created, ['pending', 'running'].includes(created.state) ? 202 : 200);
+    }
+    const result = await executeCheck(workspace, id);
+    return json(response, result, result.state === 'running' ? 202 : 200);
+  } catch (error) {
+    if (error instanceof WorkspaceError) return json(response, { error: error.message }, error.status);
+    console.error('Ошибка API проверки ·', error.message);
+    return json(response, { error: 'Ошибка локального контура проверки.' }, 500);
+  }
+}
+
+export async function researchApi(catalog, request, response, url, origin, newsroom) {
+  if (url.pathname === '/api/v1/desk' && newsroom) {
+    try {
+      if ((request.headers.origin && request.headers.origin !== origin) ||
+        (request.headers['sec-fetch-site'] && !['same-origin','none'].includes(request.headers['sec-fetch-site']))) {
+        throw new WorkspaceError('Запрос из другого приложения отклонён.', 403);
+      }
+      if (request.method === 'GET') {
+        const desk = newsroom();
+        if (url.searchParams.get('since') === String(desk.queue.revision())) {
+          response.writeHead(204, { 'Cache-Control':'no-store' }).end();
+          return;
+        }
+        return json(response, desk.status());
+      }
+      if (request.method !== 'POST') throw new WorkspaceError('Метод недоступен.', 405);
+      if (request.headers.origin !== origin) throw new WorkspaceError('Укажите локальный источник запроса.', 403);
+      const body = await input(request, 8192);
+      const desk = newsroom();
+      const result = await desk.command(body);
+      if (body.action !== 'plan') await desk.tick();
+      return json(response, result);
+    } catch (error) {
+      if (error instanceof WorkspaceError) return json(response, { error: error.message }, error.status);
+      return json(response, { error: 'Ошибка локального пульта.' }, 500);
+    }
+  }
+  if (url.pathname.startsWith('/api/v1/')) return checkApi(catalog, request, response, url, origin);
   const match = url.pathname.match(/^\/api\/(\w+)(?:\/([\w-]+))?(?:\/(\w+))?$/);
   if (!match) {
     json(response, { error: 'Действие не найдено.' }, 404);

@@ -84,11 +84,21 @@ export class Laboratory {
     } });
   }
 
-  prepare({ ids, limits } = {}, origin = 'editor') {
+  prepare({ ids, limits } = {}, origin = 'editor', request = null) {
     if (ids != null && !Array.isArray(ids)) throw new WorkspaceError('Нужен список тезисов.');
     return this.workspace.index.db.transaction(() => {
+      if (request) {
+        const previous = this.store.findRequest(request.id);
+        if (previous) {
+          if (hash(previous.packet.request) !== hash(request)) {
+            throw new WorkspaceError('Идентификатор уже связан с другим запросом.', 409);
+          }
+          return previous.id;
+        }
+      }
       const packet = capture(this.workspace, ids, limitsFor(limits), origin);
       packet.routes = structuredClone(this.router.routes);
+      if (request) packet.request = request;
       return this.store.create(packet);
     });
   }

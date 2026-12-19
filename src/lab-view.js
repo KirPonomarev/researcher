@@ -150,8 +150,9 @@ function reviewDetails(item, run, lab) {
 }
 
 function runBar(run) {
+  const origin = { editor: 'Редактор', monitor: 'Мониторинг', 'check-api/v1': 'Локальный API' }[run.packet.origin] ?? 'Запуск';
   return `<div class="lab-runbar"><div><strong>${esc(stages[run.state])}</strong> · ${esc(time(run.created))} · ${run.receipts.length} шагов
-    <small>${esc(run.id.slice(0, 8))} · ${run.packet.origin === 'monitor' ? 'Мониторинг' : 'Редактор'}</small></div>
+    <small>${esc(run.id.slice(0, 8))} · ${esc(origin)}</small></div>
     <div class="toolbar">${run.state === 'completed' ? btn('Воспроизвести','replay',run.id) : ''}
       ${['pending','waiting','interrupted'].includes(run.state) ? btn('Продолжить','resume',run.id) : ''}
       ${btn('Скачать JSON','trace',run.id,'button-quiet')}</div>

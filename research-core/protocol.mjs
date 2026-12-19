@@ -65,7 +65,8 @@ export function corpusVersion(workspace) {
 }
 
 function excerpt(index, id, page, query = '') {
-  const row = index.db.selectObject(`SELECT s.title,s.version,s.digest,s.local,s.kind,s.coverage,p.* FROM sources s
+  const row = index.db.selectObject(`SELECT s.title,s.version,s.digest,s.local,s.kind,s.coverage,
+    coalesce(nullif(p.url,''),s.url) AS citationUrl,p.* FROM sources s
     JOIN pages p ON p.sourceId=s.id WHERE s.id=? AND p.page=?`, [id, page]);
   if (!row?.text.trim()) throw new WorkspaceError('Не найден текст свидетельства.', 409);
   const material = row.method === 'ocr' ? 'ocr' : row.method === 'native' || row.local ? 'original' :
@@ -76,7 +77,7 @@ function excerpt(index, id, page, query = '') {
   const quote = row.text.slice(start, start + 700).trim() || row.text.trim().slice(0, 700);
   return { key: id + '/' + page, sourceId: id, page, label: row.label, title: row.title, material,
     version: row.version, digest: row.digest, hash: sha(row.text), quote, offset: row.text.indexOf(quote),
-    artifactPage: row.artifactPage, abstract: /аннотаци|abstract/i.test(row.label) };
+    artifactPage: row.artifactPage, url: row.citationUrl, abstract: /аннотаци|abstract/i.test(row.label) };
 }
 
 export function collect(workspace, branch, version, rounds) {

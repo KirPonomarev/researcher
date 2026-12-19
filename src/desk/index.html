@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Учебный пульт журналиста с локальной проверкой тезисов, наблюдением и журналом решений.">
+  <title>Ресерчер · Пульт журналиста</title>
+  <link rel="icon" href="/src/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/src/desk/style.css">
+  <script type="module" src="/src/desk/client.js"></script>
+</head>
+<body>
+  <header>
+    <a class="brand" href="/desk">Ресерчер</a>
+    <span class="mode">Учебный пульт</span>
+    <a class="back" href="/index.html#lab">Лаборатория ↗</a>
+  </header>
+  <div class="page">
+    <nav aria-label="Дела">
+      <h2>Новый запрос</h2>
+      <div id="examples">
+        <button data-example="check"><i>01</i> Волк и экосистема</button>
+        <button data-example="watch"><i>02</i> Северный терминал</button>
+        <button data-example="isolated"><i>03</i> Анонимный источник</button>
+      </div>
+      <h2 class="past">Мои задания</h2>
+      <div id="jobs"></div>
+    </nav>
+    <main>
+      <div class="line"><span id="section">Симулятор Telegram</span><button id="new" hidden>Новый запрос</button></div>
+      <form id="compose">
+        <h1>Что проверить?</h1>
+        <div class="actions" id="kinds" aria-label="Задача">
+          <button type="button" data-kind="check">Гипотеза</button>
+          <button type="button" data-kind="search">Поиск</button>
+          <button type="button" data-kind="watch">Следить</button>
+        </div>
+        <label class="sr" for="query">Текст запроса</label>
+        <textarea id="query" rows="3" maxlength="400" required></textarea>
+        <div class="line">
+          <button type="button" id="voice">Пример голосового</button>
+          <label class="flag"><input type="checkbox" id="private"> Без цензуры</label>
+        </div>
+        <p id="hint"></p>
+        <label id="pace" hidden>Интервал
+          <select id="interval"><option value="30000">30 секунд</option><option value="300000">5 минут</option><option value="1800000">30 минут</option></select>
+        </label>
+        <button class="primary" id="prepare">Составить план</button>
+      </form>
+      <section id="plan" hidden></section>
+      <p role="alert" id="error"></p>
+      <section id="result" hidden></section>
+    </main>
+    <aside>
+      <h2>Ход проверки</h2>
+      <div id="trace"></div>
+      <details id="system">
+        <summary>Система</summary>
+        <dl id="status"></dl>
+        <p>Внешние API, Tor и VPS отключены. Учебные дела отделены от рабочего архива.</p>
+      </details>
+    </aside>
+  </div>
+  <div role="status" class="sr" id="live"></div>
+</body>
+</html>

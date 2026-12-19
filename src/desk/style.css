@@ -1,0 +1,102 @@
+:root {
+  --paper:#f8f7f3; --white:#fffefa; --ink:#24221f; --muted:#696661; --wash:#eeece6;
+  --rule:#d8d5cc; --accent:#8b352d; --mono:"SF Mono",Consolas,monospace;
+  --heading:Georgia,"Times New Roman",serif;
+  --font:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;
+}
+* { box-sizing:border-box }
+[hidden] { display:none!important }
+body { margin:auto; max-width:1512px; padding:0 clamp(16px,4vw,70px); background:var(--paper); color:var(--ink); font:15px/1.5 var(--font); -webkit-font-smoothing:antialiased }
+.sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+header,.line,.actions,.flag,.row { display:flex; align-items:center; gap:16px; flex-wrap:wrap }
+header { padding:24px 0; border-bottom:1px solid var(--ink) }
+a,button { text-decoration:none; color:inherit }
+a:hover,button:hover,summary:hover { color:var(--accent) }
+button,select,textarea { font:inherit; border:0; color:inherit }
+button,summary,select { cursor:pointer }
+button { padding:8px 0; background:none; text-align:left }
+button:disabled { opacity:.5; cursor:default }
+:focus-visible { outline:2px solid var(--accent); outline-offset:3px }
+.brand { font:normal 32px/1 var(--heading); letter-spacing:-.04em }
+.mode,.back,.line,.past,small,p,dt,li { font-size:14px; color:var(--muted) }
+.mode { border-left:1px solid var(--rule); padding-left:16px }
+.back { margin-left:auto; color:var(--ink) }
+.page { display:grid; grid-template-columns:minmax(210px,1fr) minmax(0,2.6fr) minmax(215px,1.05fr); padding:36px 0; gap:clamp(18px,2.5vw,44px) }
+main,nav,aside { min-width:0; overflow-wrap:anywhere }
+main { border-inline:1px solid var(--rule); padding:0 clamp(24px,3vw,54px); min-height:65vh }
+h1,h2,h3,p,dl,dd,ol { margin:0 }
+h1 { font:normal clamp(31px,3.3vw,48px)/1.09 var(--heading); margin:28px 0; letter-spacing:-.035em }
+h1.question { font-size:clamp(28px,2.5vw,36px) }
+h2,.line { font-size:14px; font-weight:500; color:var(--muted); line-height:22px }
+h2 { margin-bottom:16px }
+h3 { font-size:16px; font-weight:600; line-height:1.38 }
+nav button { width:100%; min-height:46px; padding:10px 8px; display:flex; gap:12px; align-items:baseline; border-radius:3px }
+nav button:hover,nav button[aria-current=true] { background:var(--wash); color:var(--ink) }
+nav button[aria-current=true] i,.line button,[aria-pressed=true],#voice,.verdict { color:var(--accent) }
+i,time { font:12px/1.5 var(--mono); color:var(--muted); white-space:nowrap }
+.past { margin-top:42px; border-top:1px solid var(--rule); padding-top:18px }
+#jobs { max-height:53vh; overflow:auto }
+#jobs button { display:block; line-height:1.35 }
+#jobs span { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+#jobs small { font-size:12px }
+.line { justify-content:space-between; gap:8px }
+.line button { padding:0; font-weight:500 }
+#kinds { border-bottom:1px solid var(--rule); gap:22px }
+#kinds button { padding:8px 0 11px; border-bottom:2px solid transparent }
+#kinds button[aria-pressed=true] { border-color:currentColor }
+textarea { display:block; width:100%; padding:16px 18px; border:1px solid var(--rule); background:var(--white); font-size:18px; line-height:1.48; margin:22px 0 12px; resize:vertical; border-radius:5px }
+input { accent-color:var(--accent); width:16px; height:16px; margin:0 }
+.flag { gap:8px; color:var(--ink); cursor:pointer }
+#hint { margin:22px 0 0; max-width:50ch }
+#pace { display:block; margin-top:16px }
+select { background:var(--wash); border-radius:4px; padding:8px; margin-left:6px }
+.primary { display:inline-block; padding:12px 20px; margin-top:22px; background:var(--ink); color:var(--white); border-radius:5px; font-weight:550 }
+.primary:hover { color:white; background:var(--accent) }
+#error { color:var(--accent); margin:12px 0 }
+#plan { margin-top:28px; border-top:1px solid var(--rule); padding-top:18px }
+#plan label { display:grid; gap:12px; grid-template-columns:auto 1fr; margin-top:12px; align-items:baseline }
+#plan p,.detail p,aside p { margin-top:10px }
+ol { list-style:none; padding:0 }
+li { padding:10px 0; display:grid; grid-template-columns:auto 1fr; gap:12px; border-top:1px solid var(--rule) }
+li:last-child { color:var(--ink) }
+details { border-top:1px solid var(--rule); padding:13px 0 }
+summary { font-weight:500; list-style:none; padding-right:20px; position:relative }
+summary::-webkit-details-marker { display:none }
+summary:after { content:'+'; position:absolute; right:0; color:var(--muted) }
+details[open]>summary:after { content:'−' }
+#system { margin-top:36px }
+dl { display:grid; grid-template-columns:1fr auto; margin:12px 0; font-size:14px; gap:6px 12px }
+dd { text-align:right }
+.verdict { font-size:13px; font-weight:500; display:block; margin-bottom:4px }
+blockquote { border-left:1px solid var(--ink); padding-left:16px; margin:16px 0; font:17px/1.5 var(--heading); white-space:pre-wrap }
+.detail { padding:8px 0 }
+.detail details { margin-top:14px; padding-bottom:0 }
+#result h2 { margin-top:26px }
+#result .actions { margin:16px 0; gap:18px }
+#result .primary { margin:0 }
+.reply { white-space:pre-line; color:var(--ink); background:var(--wash); border-radius:6px; padding:16px; margin:8px 0 }
+#result .lead { color:var(--ink); font-size:18px; margin-bottom:18px }
+@media(max-width:1030px) {
+  .page { grid-template-columns:215px minmax(0,1fr) }
+  main { border-right:0; padding-right:0; min-height:0 }
+  aside { grid-column:2; padding-left:24px }
+}
+@media(max-width:730px) {
+  header { gap:12px; padding:18px 0 }
+  .brand { font-size:27px }
+  .mode { display:none }
+  .page { display:flex; flex-direction:column; padding:18px 0; gap:26px }
+  nav h2:first-child { margin-bottom:4px }
+  #examples { display:flex; gap:6px }
+  #examples button { font-size:13px; display:block; padding:6px; line-height:1.35 }
+  #examples i { display:block; margin-bottom:3px }
+  .past { margin:8px 0 4px; padding-top:10px }
+  #jobs { display:flex; max-height:90px; overflow:auto }
+  #jobs button { min-width:164px; max-width:164px; font-size:13px }
+  main { border:none; padding:0 }
+  aside { padding:16px 0; border-top:1px solid var(--rule) }
+  h1 { margin:16px 0 }
+  .line button,.flag { min-height:36px }
+  .actions { gap:12px }
+  #system { margin-top:18px }
+}

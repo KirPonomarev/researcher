@@ -23,6 +23,9 @@ export const schema = `
     accepted TEXT NOT NULL, PRIMARY KEY(runId,claimId),
     FOREIGN KEY(claimId,revision) REFERENCES claim_revisions(claimId,revision)
   );
+  CREATE UNIQUE INDEX IF NOT EXISTS lab_request_id
+    ON lab_runs(json_extract(packet,'$.request.id'))
+    WHERE json_type(packet,'$.request.id') = 'text';
 `;
 
 function ensure(condition, message = 'Нарушена целостность запуска.') {
@@ -54,6 +57,12 @@ export class RunLedger {
     this.index.write(`INSERT INTO lab_runs(id,created,updated,state,packet,digest)
       VALUES (?,?,?,'pending',?,?)`, [id, created, created, JSON.stringify(packet), hash(packet)]);
     return id;
+  }
+
+  findRequest(requestId) {
+    const id = this.db.selectValue(`SELECT id FROM lab_runs
+      WHERE json_type(packet,'$.request.id') = 'text' AND json_extract(packet,'$.request.id') = ?`, [requestId]);
+    return id ? this.read(id) : null;
   }
 
   list() {

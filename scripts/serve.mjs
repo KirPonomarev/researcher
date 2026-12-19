@@ -1,25 +1,33 @@
 import { createReadStream } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { extname, resolve, sep } from 'node:path';
+import { extname, resolve, sep, join } from 'node:path';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const base = fileURLToPath(new URL('../dist', import.meta.url));
 const research = process.argv.includes('--research');
-let port = Number(process.env.RESEARCHER_PORT ?? (research ? 4182 : 4173));
+const presentation = research && process.argv.includes('--desk');
+let port = Number(process.env.RESEARCHER_PORT ?? (presentation ? 4184 : research ? 4182 : 4173));
 let origin;
 let catalog;
 let researchApi;
+let newsroom, desk;
 if (research) {
   const [{ WorkspaceCatalog }, api, corpus] = await Promise.all([
     import('./workspace-catalog.mjs'), import('./research-api.mjs'),
     readFile(new URL('../data/wolves.json', import.meta.url), 'utf8').then(JSON.parse)
   ]);
   researchApi = api.researchApi;
-  const directory = process.env.RESEARCHER_HOME ?? process.env.RESEARCHER_WORKSPACE ?? fileURLToPath(new URL('../.researcher/', import.meta.url));
+  const root = process.env.RESEARCHER_HOME ?? process.env.RESEARCHER_WORKSPACE ?? fileURLToPath(new URL('../.researcher/', import.meta.url));
+  const directory = presentation ? join(root, 'presentation') : root;
+  const { Newsroom } = await import('../research-core/desk/runtime.mjs');
+  const deskPath = join(directory, 'newsroom');
+  newsroom = () => desk ??= new Newsroom(deskPath);
+  if (presentation || existsSync(join(deskPath, 'desk.sqlite'))) newsroom();
   catalog = new WorkspaceCatalog({
     directory, seedCorpus: process.env.RESEARCHER_EMPTY === '1' ? null : corpus,
-    seedDirectory: process.env.RESEARCHER_WORKSPACE,
+    seedDirectory: presentation ? undefined : process.env.RESEARCHER_WORKSPACE,
     artifacts: fileURLToPath(new URL('../data/artifacts/', import.meta.url))
   });
 }
@@ -38,11 +46,12 @@ const server = createServer(async (request, response) => {
     const url = new URL(request.url, origin);
     if (url.pathname.startsWith('/api/')) {
       if (catalog) await researchApi(catalog, request, response, url,
-        request.headers.host === 'localhost:' + port ? 'http://localhost:' + port : origin);
+        request.headers.host === 'localhost:' + port ? 'http://localhost:' + port : origin, newsroom);
       else response.writeHead(404).end();
       return;
     }
-    const pathname = url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname);
+    const showDesk = research && (url.pathname === '/desk' || (presentation && url.pathname === '/'));
+    const pathname = showDesk ? '/src/desk/index.html' : url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname);
     const file = resolve(base, '.' + pathname);
     if (!file.startsWith(base + sep) || !(await stat(file)).isFile()) {
       response.writeHead(404).end();
@@ -52,6 +61,9 @@ const server = createServer(async (request, response) => {
       'Content-Type': types[extname(file)] ?? 'application/octet-stream',
       'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'
     };
+    if (pathname === '/src/desk/index.html') {
+      headers['Content-Security-Policy'] = "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'";
+    }
     if (catalog && pathname === '/index.html' && request.method !== 'HEAD') {
       const html = await readFile(file, 'utf8');
       response.writeHead(200, headers).end(html.replace('<head>',
@@ -66,6 +78,9 @@ const server = createServer(async (request, response) => {
   }
 });
 const timer = catalog && setInterval(() => void catalog.tick(), 30000);
+const deskTimer = research && setInterval(() => {
+  if (desk) desk.tick().catch(() => console.warn('Пульт · сбой очереди'));
+}, 1000);
 server.listen(port, '127.0.0.1', () => {
   port = server.address().port;
   origin = 'http://127.0.0.1:' + port;
@@ -76,7 +91,8 @@ function shutdown() {
   if (stopping) return;
   stopping = true;
   clearInterval(timer);
-  server.close(() => catalog?.close());
+  clearInterval(deskTimer);
+  server.close(async () => { await desk?.close(); catalog?.close(); });
   server.closeIdleConnections();
   process.stdin.pause();
 }
