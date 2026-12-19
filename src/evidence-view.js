@@ -1,7 +1,7 @@
 import { collection } from './collection.js';
 import { icon } from './workbench.js';
 
-const verdicts = {
+export const verdicts = {
   supported: 'Подтверждено в границах данных',
   limited: 'Ограниченные основания',
   unproven: 'Недостаточно данных',

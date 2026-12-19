@@ -3,6 +3,7 @@ import { icon, preference, setupTheme } from './workbench.js';
 import { normalize } from './collection.js';
 
 const sections = [
+  ['ask','Задать вопрос','send'],
   ['lab','Лаборатория','lab',true], ['evidence','Доказательства','evidence',true],
   ['monitor','Мониторинг','pulse',true], ['dossier','Черновик','edit'],
   ['saved','Закладки','bookmark'], ['journal','Журнал','journal',true],
@@ -46,20 +47,20 @@ export function mountShell({ dialog, openDialog, navigate, choose, engine, goToW
     }).join('');
     mobile.replaceChildren(...ways.map(([id,label]) => new Option(label,id)));
     mobile.hidden = false;
-    const frequent = local ? ['lab','evidence','sources','saved'] : ['search','sources','dossier','saved'];
-    const brief = { lab:'Тезисы', evidence:'Оценки', sources:'Источники', saved:'Закладки', search:'Поиск', dossier:'Досье' };
+    const frequent = local ? ['ask','lab','evidence','sources'] : ['ask','search','sources','dossier'];
+    const brief = { ask:'Вопрос', lab:'Тезисы', evidence:'Оценки', sources:'Источники', search:'Поиск', dossier:'Досье' };
     node('.bottom').innerHTML = frequent.map(id => {
       const row = ways.find(w => w[0]===id);
       return `<button data-view="${id}">${icon(row[2])}${brief[id]}</button>`;
     }).join('') + `<button data-shell="directory">${icon('menu')}Ещё</button>`;
     if (local) {
       node('#new-case').hidden = node('#workspace-switch').hidden = false;
-      node('.brand').href = '#lab';
     } else node('#case-name').textContent = engine().case.title;
   }
 
   function paint(view, counts) {
     totals = counts;
+    shell.classList.toggle('asking', view === 'ask');
     const label = ways.find(row => row[0]===view)?.[1];
     if (!label) return;
     mobile.value = view;

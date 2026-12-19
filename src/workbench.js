@@ -1,4 +1,8 @@
 const paths = {
+  attach:'M19 11 10 20a5 5 0 0 1-7-7L13 3a3.5 3.5 0 0 1 5 5L8.5 17.5a2 2 0 0 1-3-3L14 6',
+  enter:'M20 5v8H4m5-5-5 5 5 5',
+  reply:'M5 19 19 5M5 5h14v14',
+  challenge:'M4 5h16v12h-9l-5 4v-4H4zM12 8v3m0 3v.1',
   search:'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0ZM16 16l5 5',
   plus:'M5 12h14M12 5v14', close:'M5 5l14 14m0-14L5 19',
   bookmark:'M6 3h12v18l-6-4-6 4Z',

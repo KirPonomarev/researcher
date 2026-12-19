@@ -50,7 +50,7 @@ const server = createServer(async (request, response) => {
       else response.writeHead(404).end();
       return;
     }
-    const showDesk = research && (url.pathname === '/desk' || (presentation && url.pathname === '/'));
+    const showDesk = research && url.pathname === '/desk';
     const pathname = showDesk ? '/src/desk/index.html' : url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname);
     const file = resolve(base, '.' + pathname);
     if (!file.startsWith(base + sep) || !(await stat(file)).isFile()) {

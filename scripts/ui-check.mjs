@@ -52,7 +52,15 @@ try {
         .filter(box => box.clientWidth && box.scrollWidth > box.clientWidth + 1)
         .map(box => [box.id || box.className,box.scrollWidth,box.clientWidth]));
       assert.deepEqual(clipped,[], 'Переполнение панелей · ' + name + ' · ' + width + ' · ' + JSON.stringify(clipped));
-      if (width <= 720 && !name.startsWith('desk')) {
+      if (name.startsWith('ask')) {
+        assert.ok(await el('#question').isVisible());
+        assert.equal(await el('.sidebar').isVisible(),false);
+        assert.ok(await el('.ask-menu').isVisible());
+        await page.waitForFunction(() => {
+          const field = document.getElementById('question');
+          return field.scrollHeight <= field.clientHeight + 1;
+        });
+      } else if (width <= 720 && !name.startsWith('desk')) {
         assert.ok(await el('#mobile-nav').isVisible());
         assert.equal(await el('#mobile-nav').inputValue(),new URL(page.url()).hash.slice(1).split('/')[0]);
         assert.equal(await el('.navigation').isVisible(),false);
@@ -61,6 +69,66 @@ try {
     }
   }
 
+  await page.goto(origin);
+  await el('#question').waitFor();
+  await page.setViewportSize({width:1140,height:780});
+  await capture('mac-search');
+  await checkLayout('ask');
+  await click('button[data-theme="dark"]');
+  await capture('ask-dark');
+  await click('button[data-theme="light"]');
+  await click('[data-ask="example"]');
+  assert.match(await el('#answer-title').textContent(),/определения/);
+  await click('.ask-citations button');
+  await el('.source-text').waitFor();
+  await page.keyboard.press('Escape');
+  await click('[data-ask="deepen"]');
+  await el('#ask-panel [data-action="open-plan"]').waitFor();
+  const ask = async text => {
+    await el('#question').fill(text);
+    await el('#question').press('Enter');
+    await el('#answer-title').waitFor();
+    assert.ok(!page.url().includes(encodeURIComponent(text)));
+  };
+  await ask('Становится ли заражённый лось более доступной добычей?');
+  await el('.ask-citations button').filter({hasText:'Ролф Петерсон'}).waitFor();
+  await page.locator('.ask-citations button').filter({hasText:'Поправка'}).waitFor();
+  await checkLayout('ask-answer');
+  await click('[data-ask="report"]');
+  await el('#ask-panel .ask-fragments button').waitFor();
+  await checkLayout('ask-report');
+  const saved = page.waitForEvent('download');
+  await click('[data-ask="save"]');
+  assert.equal((await saved).suggestedFilename(),'researcher.txt');
+  await click('[data-ask="challenge"]');
+  await el('[data-ask="run"]').waitFor();
+  await checkLayout('ask-challenge');
+  await click('[data-ask="run"]');
+  await el('.lab-runbar').waitFor();
+  await click('.navigation [data-view="ask"]');
+  await el('[data-ask="run"]').waitFor();
+  await click('[data-ask="watch"]');
+  await el('#ask-watch input').fill('эхинококк');
+  await click('#ask-watch button');
+  await el('#watch-status').filter({hasText:'включено'}).waitFor();
+  await checkLayout('ask-watch');
+  await click('#ask-watch button');
+  await el('#watch-status').filter({hasText:'Уже отслеживается'}).waitFor();
+  await click('.ask-new');
+  assert.equal(await el('#question').inputValue(),'');
+  await ask('остеоартроз');
+  await el('.ask-fragments button').waitFor();
+  assert.equal(await page.locator('[data-ask="challenge"]').count(),0);
+  await ask('Какова масса Нептуна?');
+  await el('#answer-title').filter({hasText:'совпадений нет'}).waitFor();
+  await click('[data-ask="claim"]');
+  assert.equal(await el('#claim-form [name=question]').inputValue(),'Какова масса Нептуна?');
+  await page.keyboard.press('Escape');
+  await click('[data-ask="discover"]');
+  await el('.lab-query').waitFor();
+  assert.equal(await el('.lab-query [name=query]').inputValue(),'Какова масса Нептуна?');
+  assert.equal(await el('[name=consent]').isChecked(),false);
+  assert.ok(await el('[name=consent]').isVisible());
   await page.goto(origin+'/#lab');
   await el('.lab-branch').waitFor();
   await click('.brand-line [data-shell="rail"]');
@@ -184,14 +252,28 @@ try {
   await el('#workspace-form [name="title"]').fill('Проверка переправы');
   await el('#workspace-form [name="question"]').fill('Когда приняли решение? Когда открылась переправа?');
   await click('#workspace-form button[type="submit"]');
-  await el('.claim-empty').waitFor();
+  await el('.ask-hint').waitFor();
+  assert.equal(await el('#question').inputValue(),'');
+  await ask('Когда открылась переправа?');
+  await el('#answer-title').filter({hasText:'совпадений нет'}).waitFor();
+  await click('#ask-form [data-action=import]');
+  await el('#import-form [name=file]').setInputFiles({name:'Дневник.txt',mimeType:'text/plain',
+    buffer:Buffer.from('Переправа открылась 29 мая. Движение было разрешено с восьми утра.')});
+  await click('#import-form [type=submit]');
+  await el('.source-text').waitFor();
+  await page.keyboard.press('Escape');
+  await el('.ask-fragments').filter({hasText:'29 мая'}).waitFor();
+  assert.equal(await el('#question').inputValue(),'Когда открылась переправа?');
+  await click('.ask-new');
   await page.setViewportSize({width:390,height:850});
-  await click('.bottom [data-shell="directory"]');
+  await click('.ask-menu');
   await el('#quick-query').fill('Волк — санитар леса');
   await el('#quick-items button').filter({hasText:'Перейти к делу'}).waitFor();
   await page.keyboard.press('Escape');
   await page.setViewportSize({width:1440,height:990});
-  await click('[data-view="lab"]');
+  await click('.ask-menu');
+  await el('#quick-query').fill('Лаборатория');
+  await el('#quick-query').press('Enter');
   await task('draft','1');
   assert.equal(await el('#claim-form [name=question]').inputValue(),'Когда открылась переправа?');
   await click('[data-action="close-dialog"]');
@@ -251,7 +333,7 @@ try {
         await el('#workspace-form [name=title]').fill('Чистая база');
         await el('#workspace-form [name=question]').fill('Что изменилось?');
         await click('#workspace-form button[type=submit]');
-        await el('.claim-empty').waitFor();
+        await el('.ask-hint').waitFor();
         assert.equal(await el('.navigation [data-view=saved] small').textContent(),'');
         return;
       }

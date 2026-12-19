@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="./src/workbench.css">
   <link rel="stylesheet" href="./styles.css">
   <link rel="stylesheet" href="./src/lab.css">
+  <link rel="stylesheet" href="./src/ask.css">
   <script type="module" src="./src/app.js"></script>
 </head>
 <body>
@@ -17,7 +18,7 @@
   <div class="app-shell">
     <aside class="sidebar" aria-label="Боковая панель">
       <div class="brand-line">
-        <a class="brand" href="#search"><img class="brand-icon" src="./src/mark.svg" alt="">Ресерчер</a>
+        <a class="brand" href="#ask"><img class="brand-icon" src="./src/mark.svg" alt="">Ресерчер</a>
         <button class="icon-btn" data-shell="rail" data-icon="panel" aria-label="Скрыть меню" title="Скрыть меню"></button>
       </div>
       <button class="quick" data-shell="quick" data-icon="search" aria-haspopup="dialog">Поиск по базе<kbd>⌘ K</kbd></button>
@@ -28,6 +29,7 @@
       </div>
     </aside>
     <header class="app-header">
+      <button class="ask-only ask-brand" type="button" data-ask="clear"><img src="./src/mark.svg" alt="">Ресерчер</button>
       <button class="icon-btn open-rail" data-shell="rail" data-icon="panel" aria-label="Открыть меню" title="Открыть меню"></button>
       <select id="mobile-nav" aria-label="Раздел исследования" hidden></select>
       <div class="path">
@@ -43,6 +45,8 @@
       <button class="icon-btn" type="button" id="new-case" data-action="create-workspace" data-icon="plus" aria-label="Новое дело" title="Новое дело" hidden></button>
       <button class="import-button" type="button" data-action="import" data-icon="file" aria-label="Добавить источник" title="Добавить источник"><span>Добавить источник</span></button>
       <button class="icon-btn mobile-quick" data-shell="quick" data-icon="search" aria-label="Поиск по базе"></button>
+      <button class="ask-only ask-new" type="button" data-ask="clear" data-icon="plus" aria-label="Новый вопрос"><span>Новый вопрос</span></button>
+      <button class="ask-only ask-menu" type="button" data-shell="directory" data-icon="menu" aria-haspopup="dialog" aria-label="Все разделы"><span>Все разделы</span></button>
       <div class="themes" role="group" aria-label="Тема оформления">
         <button data-theme="light" title="Светлая тема" aria-label="Светлая тема"></button>
         <button data-theme="dark" title="Тёмная тема" aria-label="Тёмная тема"></button>

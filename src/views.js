@@ -28,7 +28,7 @@ const empty = (title, text) => `<div class="empty"><h2 class="empty-title">${esc
 const title = (heading, description, eyebrow = '') =>
   `<header class="page-intro">${eyebrow ? `<p class="eyebrow">${esc(eyebrow)}</p>` : ''}
     <h1 class="page-title">${esc(heading)}</h1><p class="page-description">${esc(description)}</p></header>`;
-const highlight = value => esc(value).replaceAll('\x01', '<mark>').replaceAll('\x02', '</mark>');
+export const highlight = value => esc(value).replaceAll('\x01', '<mark>').replaceAll('\x02', '</mark>');
 function monogram(label) {
   const first = label.match(/[\p{L}\p{N}]/u)?.[0] ?? '·';
   return `<div class="company-line"><span class="monogram" aria-hidden="true">${esc(first.toLocaleUpperCase())}</span>${esc(label)}</div>`;

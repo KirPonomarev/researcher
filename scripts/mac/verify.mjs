@@ -49,7 +49,7 @@ try {
   processHandle.stdin.end();
   assert.equal((await exit)[0],0);
   await assert.rejects(fetch(origin));
-  console.log('Mac · подпись, запуск, 6 тезисов, ' + run.receipts.length + ' шагов, воспроизведение, 9 страниц PDF и остановка проверены.');
+  console.log('Mac · подпись, окно WebKit, вопрос со ссылками, 6 тезисов, ' + run.receipts.length + ' шагов, воспроизведение, 9 страниц PDF и остановка проверены.');
 } finally {
   if (processHandle && processHandle.exitCode === null) processHandle.kill();
   rmSync(folder,{recursive:true,force:true});

@@ -6,7 +6,7 @@ import { monitorView, feedInput, screenDialog } from './monitor-view.js';
 import { claimForm } from './workspace-view.js';
 
 export function laboratoryUI({ root, dialog, engine, render, view, navigate, openDialog, announce, download, updateClaim, selectClaim }) {
-  const state = { lab: null, run: null, tab: 'plan', claim: '', exclude: '', monitor: null };
+  const state = { lab: null, run: null, tab: 'plan', claim: '', exclude: '', monitor: null, discovery: '' };
   let error = '';
   let loading = false;
   let generation = 0;
@@ -44,7 +44,10 @@ export function laboratoryUI({ root, dialog, engine, render, view, navigate, ope
       void load();
       return '<p role="status">Открываем данные исследования…</p>';
     }
-    return view() === 'lab' ? labView(engine(),state) : monitorView(state.monitor);
+    if (view() === 'lab') return labView(engine(),state);
+    const html = monitorView(state.monitor,state.discovery);
+    state.discovery = '';
+    return html;
   }
 
   async function showRun(run) {
@@ -217,5 +220,6 @@ export function laboratoryUI({ root, dialog, engine, render, view, navigate, ope
     }).finally(() => { button.disabled = false; });
   });
 
-  return { show, invalidate, select(id) { state.claim = id; state.tab = 'plan'; } };
+  return { show, invalidate, showRun, discovery(query) { state.discovery = query; },
+    select(id) { state.claim = id; state.tab = 'plan'; } };
 }

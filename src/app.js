@@ -11,6 +11,7 @@ import { claimForm, journalForm, lineageForm, portPreviewDialog, renderIntegrati
 
 import { preference } from './workbench.js';
 import { mountShell, records } from './navigation.js';
+import { questionUI } from './ask.js';
 import { bindCollections, collection, selectRecord, setMarks } from './collection.js';
 
 const root = document.querySelector('#view-root');
@@ -41,7 +42,7 @@ const state = {
 const view = () => {
   const name = location.hash.slice(1).split('/')[0];
   if (name === 'saved') return name;
-  if (localWorkspace && !name) return 'lab';
+  if (!name || name === 'ask') return 'ask';
   if (localWorkspace && ['lab', 'monitor', 'evidence', 'journal', 'integrations'].includes(name)) return name;
   return Object.hasOwn(views, name) ? name : 'search';
 };
@@ -67,6 +68,11 @@ function persist() {
 
 const shell = mountShell({ dialog, openDialog, navigate, choose, goToWorkspace, engine:() => engine });
 const restoreList = bindCollections(root, { render, choose, toggleMark });
+const questions = questionUI({
+  root, render, openDialog, download, announce, invalidateOverview,
+  openRun:run => laboratory.showRun(run),
+  discover:query => { laboratory.discovery(query); navigate('monitor'); }
+});
 
 // Keep only stable keys in synchronous browser preferences. Toggling a bookmark
 // must survive immediate navigation and must never overwrite another tab's draft.
@@ -170,7 +176,8 @@ function render(focus = false) {
   const oldList = root.querySelector('[data-list]')?.dataset.list;
   const oldRecord = root.querySelector('[data-record][aria-pressed=true]')?.dataset.record;
   const oldScroll = root.querySelector('.paper')?.scrollTop;
-  if (current === 'saved') root.innerHTML = savedView();
+  if (current === 'ask') root.innerHTML = questions.show(engine);
+  else if (current === 'saved') root.innerHTML = savedView();
   else if (current === 'evidence') root.innerHTML = renderEvidence(engine, state);
   else if (['lab','monitor'].includes(current)) root.innerHTML = laboratory.show();
   else if (current === 'journal') root.innerHTML = renderJournal(engine, state, overview);
@@ -191,6 +198,7 @@ function render(focus = false) {
     root.focus({ preventScroll:true });
     root.scrollTop = 0;
   }
+  if (current === 'ask') questions.ready(focus);
 }
 
 function navigate(current) {
@@ -208,7 +216,7 @@ function goToWorkspace(id) {
   }
   const url = new URL(location.href);
   url.searchParams.set('workspace', id);
-  url.hash = 'evidence';
+  url.hash = 'ask';
   location.assign(url);
 }
 
@@ -287,6 +295,7 @@ function openGuide() {
   if (localWorkspace) {
     openDialog(`<h2 id="dialog-title">Как пользоваться</h2>
       <ol class="guide-list">
+        <li>В разделе «Задать вопрос» напишите, что хотите проверить. Ответ собирается из материалов открытого дела. Для готового тезиса можно сразу запросить возражения или раскрыть отчёт.</li>
         <li>Нажмите ⌘K или Ctrl+K, чтобы найти фрагмент, тезис или раздел. Значок закладки в списке сохраняет запись в этом браузере для текущего дела.</li>
         <li>В лаборатории задайте альтернативу и проверяемый исход. Нажмите «Проверить гипотезу» и изучите разбор.</li>
         <li>На вкладке «Устойчивость» временно исключите работу. В мониторинге можно найти публикации и отобрать карточки.</li>
@@ -802,7 +811,7 @@ document.addEventListener('click', event => {
     case 'guide': openGuide(); break;
     case 'create-workspace': if (localWorkspace && !importBusy) openDialog(workspaceForm()); break;
     case 'select-workspace': if (localWorkspace) goToWorkspace(id); break;
-    case 'create-claim': if (localWorkspace && (!state.asOf || view() === 'lab')) openDialog(claimForm()); break;
+    case 'create-claim': if (localWorkspace && (!state.asOf || ['lab','ask'].includes(view()))) openDialog(claimForm()); break;
     case 'log-action': if (localWorkspace) openDialog(journalForm(engine.sources().map(source => engine.source(source.id)), claimRows, '')); break;
     case 'link-source': if (localWorkspace) openDialog(lineageForm(engine.sources())); break;
     case 'backup-workspace': if (localWorkspace) void downloadBackup(target); break;

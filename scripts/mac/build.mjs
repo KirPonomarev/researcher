@@ -31,7 +31,7 @@ try {
   <key>CFBundleIconFile</key><string>Researcher.icns</string>
   <key>CFBundleIdentifier</key><string>com.kirponomarev.researcher</string>
   <key>CFBundleShortVersionString</key><string>${version}</string>
-  <key>CFBundleVersion</key><string>5</string>
+  <key>CFBundleVersion</key><string>6</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
