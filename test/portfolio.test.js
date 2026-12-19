@@ -29,7 +29,7 @@ function fixture(t) {
     async prompt(to,body) { return this.send(to,body); },
     async ack() {},
     async download() { return Buffer.from('voice'); },
-    async document(to,body) { documents.push({to,body}); }
+    async document(to,body,format = 'txt') { documents.push({to,body,format}); }
   };
   const ds = {
     async asr() { return 'Озвученный вопрос'; },
@@ -170,6 +170,31 @@ test('Два гостя и владелец видят только свои з�
   assert.ok(f.p.visitors.enabled);
   await f.command(other,'/history');
   assert.match(f.sent.at(-1).body,/Вопрос второго/);
+});
+
+test('PDF гостя получает только его чат, повторно искать и учитывать запрос не нужно',async t => {
+  const f = fixture(t);
+  await f.join(guest);
+  await f.join(other);
+  await f.command(guest,'/research Архив первого');
+  await f.work();
+  await f.deliver();
+  const report = f.sent.at(-1);
+  const requests = f.calls.length;
+  await f.click(guest,report.buttons[1][0].callback_data,report.id);
+  const pdf = f.edits.at(-1).buttons.flat().find(b=>b.text === 'Скачать PDF').callback_data;
+  for (const id of [owner,other]) await f.click(id,pdf,report.id);
+  assert.equal(f.documents.length,0);
+  await f.click(guest,pdf,report.id);
+  assert.equal(f.documents.length,1);
+  const [file] = f.documents;
+  assert.equal(file.to,guest);
+  assert.equal(file.format,'pdf');
+  assert.equal(file.body.subarray(0,5).toString(),'%PDF-');
+  assert.ok(file.body.subarray(-32).includes('%%EOF'));
+  assert.equal(f.calls.length,requests);
+  await f.command(owner,'/stats');
+  assert.match(f.sent.at(-1).body,/Запросов · 1/);
 });
 
 test('Учёт запросов устойчив к повторам Telegram, голосу и тикам наблюдения. В статистике нет содержания',async t => {

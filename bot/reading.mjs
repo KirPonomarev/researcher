@@ -66,14 +66,24 @@ export function reading(report, { id, version, list, watching, page = 0 }) {
     if (page > 1) arrows.push(read('← Назад',page-1));
     if (page < parts.length) arrows.push(read('Дальше →',page+1));
     if (arrows.length) buttons.push(arrows);
-    buttons.push([read('Свернуть',0),button('Скачать TXT','txt:' + key)]);
+    buttons.push([button('Скачать PDF','pdf:' + key),button('Скачать TXT','txt:' + key)],
+      [read('Свернуть',0)]);
   }
   if (list) buttons.push([button(list === 'watches' ? 'К наблюдениям' : 'К истории','back:' + list)]);
   return { text, buttons };
 }
 
+const normalize = input => input.toLowerCase().trim().replace(/[.!?…]+$/u,'').replace(/\s+/gu,' ');
+
+// Only exact commands in replies to a report should bypass research.
+export function requestedFile(input) {
+  const words = normalize(input).replace(/,? пожалуйста$/u,'');
+  const match = /^(?:(?:пришли|отправь|скачай|скачать|дай) )?(?:(?:полный )?отч[её]т )?(?:в (?:формате )?)?(pdf|пдф|пи ди эф|txt|тхт)$/u.exec(words);
+  if (match) return ['txt','тхт'].includes(match[1]) ? 'txt' : 'pdf';
+}
+
 export function requestedPage(input, current = 0) {
-  const words = input.toLowerCase().trim().replace(/[.!?…]+$/u,'').replace(/\s+/gu,' ');
+  const words = normalize(input);
   if (/^(?:(?:покажи|открой) )?(?:подробнее|подробно|полный отч[её]т)$|^разверни( отч[её]т)?$/u.test(words)) return 1;
   if (/^(?:кратко|сверни( отч[её]т)?|покажи сводку|краткая сводка)$/u.test(words)) return 0;
   if (words === 'дальше' || words === 'следующая страница') return current+1;

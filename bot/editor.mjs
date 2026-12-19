@@ -1,7 +1,7 @@
 import { sha } from '../scripts/workspace-primitives.mjs';
 import { research, formatReport } from './research.mjs';
 import { welcome, intervalPicker, periods } from './guide.mjs';
-import { reading, requestedPage, summary } from './reading.mjs';
+import { reading, requestedFile, requestedPage, summary } from './reading.mjs';
 import { splitVoice, ServiceError } from './transport.mjs';
 
 const commands = {
@@ -28,16 +28,17 @@ const help = [
   'Напишите вопрос или отправьте голосовое. Чтобы выбрать режим, откройте меню и ответьте на мой вопрос.',
   '/check — проверить утверждение\n/search — найти материалы\n/research — углублённый разбор\n/chat — диалог без поиска',
   '/watch — выбрать интервал наблюдения\n/watches — активные темы\n/history — последние задания\n/stop номер — остановить\n/forget — удалить историю и остановить задачи',
-  '«Полный отчёт» раскрывает ответ здесь же. Можно ответить на сводку текстом или голосом «Покажи подробнее», «Дальше» или «Сверни».',
+  '«Полный отчёт» открывает текст и кнопки скачивания PDF и TXT. Ответьте на сводку текстом или голосом «Пришли PDF», «Покажи подробнее», «Дальше» или «Сверни».',
   'Для продолжения ответьте на сводку. Текст, аудио и запросы отправляются в DeepSeek. Не передавайте конфиденциальные данные.'
 ].join('\n\n');
 const button = (text, callback_data) => ({ text, callback_data });
 const context = report => report && ({ question:report.question, summary:report.summary, claims:report.claims });
 const messageKey = (room, message) => 'reply/' + sha(room + '/' + message);
 const link = (id, version) => id + ':' + version;
+const renderPdf = async report => (await import('./pdf.mjs')).reportPdf(report);
 export class Editor {
-  constructor({ state, tg, ds, pairingHash, channel, ffmpeg, guest }) {
-    Object.assign(this, { state, tg, ds, pairingHash, channel, ffmpeg, guest });
+  constructor({ state, tg, ds, pairingHash, channel, ffmpeg, guest, pdf = renderPdf }) {
+    Object.assign(this, { state, tg, ds, pairingHash, channel, ffmpeg, guest, pdf });
   }
 
   async ask(owner, cmd, minutes) {
@@ -93,6 +94,33 @@ export class Editor {
     if (s.job(ref.id)) s.set(messageKey(owner,messageId),{...ref,page});
   }
 
+  async sendFile(messageId, { id, version }, format, signal) {
+    const s = this.state;
+    const owner = s.get('owner');
+    const report = s.report(id,version);
+    if (!report) return this.tg.send(owner,'Эта версия отчёта недоступна. Проверьте /history.');
+    if (format === 'txt') return this.tg.document(owner,formatReport(report,true));
+    // History can be reopened on another revision or erased while the PDF renders.
+    const bytes = await this.pdf(report).catch(() => null);
+    if (signal?.aborted || (this.guest && !this.guest.allowed())) return;
+    const ref = s.get(messageKey(owner,messageId));
+    if (ref?.id !== id || ref.version !== version) return;
+    if (!bytes) return this.tg.send(owner,'Не удалось подготовить PDF. Откройте «Полный отчёт» и выберите «Скачать TXT».');
+    return this.tg.document(owner,bytes,'pdf');
+  }
+
+  async readReply(messageId, target, query, signal) {
+    const ref = this.state.get(messageKey(this.state.get('owner'),messageId));
+    const page = requestedPage(query,ref?.page);
+    const format = requestedFile(query);
+    if (page === undefined && !format) return false;
+    if (ref?.id === target.id && ref.version === target.version) {
+      if (format) await this.sendFile(messageId,ref,format,signal);
+      else await this.show(messageId,ref,page);
+    }
+    return true;
+  }
+
   async accept(update) {
     const s = this.state;
     const cb = update.callback_query;
@@ -133,7 +161,7 @@ export class Editor {
         if (ref?.id !== nav[1] || ref.version !== Number(nav[2])) return send('Этот отчёт недоступен. Проверьте /history.');
         return this.show(mid,ref,Number(nav[3]));
       }
-      const match = period ?? /^(open|report|txt|deep|challenge|watch|cancel|retry|redeliver):([a-f0-9]{20}):(\d{1,9})$/.exec(cb.data);
+      const match = period ?? /^(open|report|txt|pdf|deep|challenge|watch|cancel|retry|redeliver):([a-f0-9]{20}):(\d{1,9})$/.exec(cb.data);
       if (!match) return;
       const [, action, id, revision] = match;
       const version = Number(revision);
@@ -148,9 +176,9 @@ export class Editor {
       // Older reports and history lists used the same callback for downloading TXT.
       if (action === 'report') return this.show(bound ? mid : undefined,{id,version},1);
       if (!bound) return send('Этот отчёт недоступен. Проверьте /history.');
+      if (action === 'txt' || action === 'pdf') return this.sendFile(mid,ref,action);
       const prior = s.report(id,version);
       if (!prior) return send('Эта версия отчёта недоступна.');
-      if (action === 'txt') return this.tg.document(owner,formatReport(prior,true));
       if (action === 'watch' || period) {
         const existing = s.db.selectObjects("SELECT * FROM jobs WHERE priority=0 AND state IN ('ready','running')")
           .some(row => s.parseJob(row).spec.query === prior.question);
@@ -200,10 +228,7 @@ export class Editor {
     if (cmd && !['chat','search','research','check','watch'].includes(cmd)) return send(help);
     if (!query && !message.voice) return send('Добавьте вопрос после команды или пришлите голосовое.');
     if (message.voice?.file_size > 20 * 1024 * 1024) return send('Файл больше 20 МБ. Пришлите запись частями.');
-    if (!parts && prev?.id && query) {
-      const page = requestedPage(query,prev.page);
-      if (page !== undefined) return this.show(reply,prev,page);
-    }
+    if (!parts && prev?.id && query && await this.readReply(reply,prev,query)) return;
     const prior = prev?.id && context(s.report(prev.id, prev.version));
     const voice = message.voice && { file:message.voice.file_id, seconds:message.voice.duration };
     const watch = parts && cmd === 'watch' && /^(5|10|15|30)\s+(?:мин(?:ут)?\s+)?(.+)$/is.exec(query);
@@ -276,11 +301,7 @@ export class Editor {
         }
         query = parts.join(' ');
         if (spec.target) {
-          const { reply, id, version } = spec.target;
-          const ref = this.state.get(messageKey(this.state.get('owner'),reply));
-          const page = requestedPage(query,ref?.page);
-          if (page !== undefined) {
-            if (ref?.id === id && ref.version === version) await this.show(reply,ref,page);
+          if (await this.readReply(spec.target.reply,spec.target,query,signal)) {
             this.state.finishReading(job);
             return;
           }

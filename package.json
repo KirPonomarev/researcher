@@ -10,7 +10,7 @@
     "newsroom": "npm run build && node scripts/serve.mjs --research --desk",
     "demo:newsroom": "node scripts/demo-newsroom.mjs",
     "bot": "node bot/main.mjs",
-    "test:bot": "node --test test/bot.test.js test/portfolio.test.js test/expenses.test.js",
+    "test:bot": "node --test test/bot.test.js test/portfolio.test.js test/expenses.test.js test/pdf.test.js",
     "evaluate": "node scripts/evaluate.mjs",
     "demo:check": "node scripts/demo-check.mjs",
     "test:ui": "npm run build && node scripts/ui-check.mjs",
@@ -26,6 +26,7 @@
     "@tesseract.js-data/eng": "1.0.0",
     "@tesseract.js-data/rus": "1.0.0",
     "pdfjs-dist": "6.5.438",
+    "pdfmake": "0.3.16",
     "tesseract.js": "7.0.0"
   },
   "devDependencies": {

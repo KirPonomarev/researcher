@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sha } from '../scripts/workspace-primitives.mjs';
 import { Editor } from '../bot/editor.mjs';
-import { pages, reading, requestedPage } from '../bot/reading.mjs';
+import { pages, reading, requestedFile, requestedPage } from '../bot/reading.mjs';
 import { formatReport } from '../bot/research.mjs';
 import { BotState, box } from '../bot/state.mjs';
 import { telegram, deepseek, splitVoice, ServiceError } from '../bot/transport.mjs';
@@ -198,8 +198,9 @@ test('Polling · повтор пакета, голос, продолжение �
   assert.match(edits.at(-1).body,/https:\/\/example.org\/article/);
   assert.ok(edits.at(-1).body.includes(sample));
   const expanded=edits.at(-1);
+  assert.deepEqual(expanded.buttons.map(row=>row.map(b=>b.text)),[['Скачать PDF','Скачать TXT'],['Свернуть']]);
   await next.accept(callback(expanded.buttons[0][1].callback_data,101,reply.id));
-  await next.accept(callback(expanded.buttons[0][0].callback_data,102,reply.id));
+  await next.accept(callback(expanded.buttons[1][0].callback_data,102,reply.id));
   assert.equal(edits.at(-1).body,reply.body);
   assert.equal(calls.length,2);
   assert.ok(docs[0].includes(sample));
@@ -402,16 +403,85 @@ test('Приветствие и справка без кнопок, интерв
   await bot.accept(message('/start'));
   assert.equal(sent.at(-1).buttons,undefined);
   assert.match(sent.at(-1).body,/Проведи исследование/);
+  assert.match(sent.at(-1).body,/Пришли PDF/);
   assert.match(sent.at(-1).body,/скептик/);
   assert.match(sent.at(-1).body,/5, 10, 15 или 30/);
   await bot.accept(message('/help',2));
   assert.equal(sent.at(-1).buttons,undefined);
+  assert.match(sent.at(-1).body,/PDF и TXT/);
   await bot.accept(message('/watch 2 минут Новости',3));
   assert.match(sent.at(-1).body,/Выберите/);
   assert.equal(bot.state.recent().length,0);
   await bot.accept(message('/watch 15 Новости',4));
   assert.equal(bot.state.recent()[0].spec.interval,900_000);
   assert.equal(bot.state.recent()[0].spec.query,'Новости');
+});
+
+test('PDF по кнопке, текстом и голосом выдаёт выбранный выпуск без повторного исследования',async t => {
+  const {bot,sent,edits,docs,calls,page,advance} = fixture(t);
+  await bot.accept(message('/watch Выставка'));
+  await bot.work();
+  await bot.deliver();
+  const first = sent.at(-1);
+  const reply_to_message = {message_id:first.id};
+  await bot.accept(callback(first.buttons[1][0].callback_data,2,first.id));
+  const key = edits.at(-1).buttons.flat().find(b=>b.text === 'Скачать PDF').callback_data;
+  page.content = updated;
+  advance(1800_000);
+  await bot.work();
+  await bot.deliver();
+  const second = sent.at(-1);
+  const requests = calls.length;
+  bot.pdf = async report => Buffer.from(report.claims[0].quote);
+  await bot.accept(callback(key,3,second.id));
+  await bot.accept(callback(key,4,9999));
+  assert.equal(docs.length,0);
+  await bot.accept(callback(key,5,first.id));
+  await bot.accept(message('Пришли PDF',6,{reply_to_message}));
+  bot.ds.asr = async () => 'Скачать ПДФ, пожалуйста.';
+  await bot.accept(message(undefined,7,{voice:{file_id:'voice',duration:1},reply_to_message}));
+  await bot.work();
+  await bot.accept(message('Отправь отчёт в PDF',8,{reply_to_message:{message_id:second.id}}));
+  assert.deepEqual(docs.map(b=>b.toString()),[sample,sample,sample,updated]);
+  assert.equal(bot.state.recent().length,1);
+  assert.equal(calls.length,requests);
+  assert.equal(requestedFile('Как устроен формат PDF?'),undefined);
+  assert.equal(requestedFile('Пришли TXT!'),'txt');
+});
+
+test('Ошибка PDF не раскрывает детали и не мешает скачать TXT. Удаление блокирует выдачу в процессе',async t => {
+  const {bot,sent,docs} = fixture(t);
+  await bot.accept(message('/check Выставка'));
+  await bot.work();
+  await bot.deliver();
+  const reply_to_message = {message_id:sent.at(-1).id};
+  bot.pdf = async () => { throw new Error('PRIVATE'); };
+  await bot.accept(message('PDF',2,{reply_to_message}));
+  assert.match(sent.at(-1).body,/Скачать TXT/);
+  assert.doesNotMatch(sent.at(-1).body,/PRIVATE/);
+  await bot.accept(message('Пришли TXT',3,{reply_to_message}));
+  assert.ok(docs[0].includes(sample));
+  bot.pdf = async () => { bot.state.erase(); return Buffer.from('PRIVATE'); };
+  await bot.accept(message('Пришли PDF',4,{reply_to_message}));
+  assert.equal(docs.length,1);
+});
+
+test('sendDocument сохраняет бинарный PDF, фиксированные имена и TXT по умолчанию',async () => {
+  const uploads = [];
+  const tg = telegram('dummy',async (url,{body}) => {
+    assert.ok(url.endsWith('/sendDocument'));
+    assert.equal(body.get('chat_id'),'123');
+    const doc = body.get('document');
+    uploads.push([doc.name,doc.type,Buffer.from(await doc.arrayBuffer())]);
+    return Response.json({ok:true,result:true});
+  });
+  const bytes = Buffer.from([37,80,68,70,45,0,255,128]);
+  await tg.document(123,bytes,'pdf');
+  await tg.document(123,sample);
+  assert.deepEqual(uploads,[
+    ['research.pdf','application/pdf',bytes],
+    ['research.txt','text/plain;charset=utf-8',Buffer.from(sample)]
+  ]);
 });
 
 test('Один выпуск можно развернуть, свернуть голосом, вернуть из истории и читать после перезапуска',async t => {

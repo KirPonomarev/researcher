@@ -75,10 +75,12 @@ export function telegram(token, fetcher = fetch, session) {
       chat_id, text, link_preview_options:{ is_disabled:true },
       ...(buttons.length ? { reply_markup:{ inline_keyboard:buttons } } : {})
     }),
-    document(chat, report) {
+    document(chat, report, format = 'txt') {
+      const pdf = format === 'pdf';
       const form = new FormData();
       form.set('chat_id', String(chat));
-      form.set('document', new Blob([report], { type:'text/plain;charset=utf-8' }), 'research.txt');
+      form.set('document', new Blob([report], { type:pdf ? 'application/pdf' : 'text/plain;charset=utf-8' }),
+        pdf ? 'research.pdf' : 'research.txt');
       return call('sendDocument', form);
     },
     async download(file, signal) {

@@ -133,19 +133,29 @@ export async function research({ query, kind, prior, previous, ds, signal, memo,
   return { ...meta, ...report, reviews, changed, seen:[...new Set([...known, ...fingerprints])] };
 }
 
-export function formatReport(result, full = false, { inline = false } = {}) {
-  if (result.chat) return 'Диалог без веб-проверки\n\n' + result.summary;
-  const lines = [result.question, '', result.summary];
-  if (result.delta && result.changed) lines.push('', 'Изменения', result.delta);
+// All renderers must agree on source numbering, including for saved revisions.
+export function evidenceIndex(claims) {
   const citations = new Map();
-  if (result.claims.length) lines.push('', 'Основания');
-  for (const c of result.claims) {
+  const findings = [];
+  for (const c of claims) {
     const url = canonical(c.url);
     if (!url) continue;
     if (!citations.has(url)) citations.set(url, {
       number:citations.size + 1, label:c.title + (c.date ? ' · ' + c.date.slice(0,10) : '')
     });
-    lines.push('[' + citations.get(url).number + '] ' + c.claim);
+    findings.push({ number:citations.get(url).number, claim:c.claim, quote:c.quote, digest:c.digest });
+  }
+  return { findings, citations };
+}
+
+export function formatReport(result, full = false, { inline = false } = {}) {
+  if (result.chat) return 'Диалог без веб-проверки\n\n' + result.summary;
+  const lines = [result.question, '', result.summary];
+  if (result.delta && result.changed) lines.push('', 'Изменения', result.delta);
+  const { findings, citations } = evidenceIndex(result.claims);
+  if (findings.length) lines.push('', 'Основания');
+  for (const c of findings) {
+    lines.push('[' + c.number + '] ' + c.claim);
     if (full) {
       lines.push('«' + c.quote + '»');
       if (!inline) lines.push('SHA-256 нормализованного текста · ' + c.digest);
