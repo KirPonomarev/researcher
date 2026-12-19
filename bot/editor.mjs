@@ -7,9 +7,23 @@ const commands = {
   check:'Проверить факт', research:'Исследовать', search:'Найти материалы', chat:'Обсудить без поиска',
   watch:'Следить за темой', deep:'Углубить', challenge:'Оспорить'
 };
+const prompts = {
+  check:'Какое утверждение проверить?',
+  search:'Какие материалы найти?',
+  research:'Какую гипотезу разобрать?',
+  chat:'Что обсудим без веб-поиска?',
+  watch:'За какой темой следить? После ответа я буду проверять её каждые 30 минут до остановки. На каждую проверку расходуется баланс DeepSeek.',
+  stop:'Укажите номер задания из /history.'
+};
+const menu = Object.entries({
+  check:'Проверить факт', search:'Найти первоисточники', research:'Разобрать гипотезу и возражения',
+  chat:'Задать вопрос без веб-поиска', watch:'Следить за темой каждые 30 минут',
+  watches:'Показать активные темы', history:'Открыть последние отчёты', stop:'Остановить задачу по номеру',
+  help:'Как пользоваться ботом', forget:'Запросить удаление истории'
+}).map(([command,description]) => ({ command, description }));
 const help = [
-  'Ресерчер · личный пульт',
-  'Напишите вопрос или отправьте голосовое. По умолчанию я проверю его по открытым источникам.',
+  'Ресерчер',
+  'Напишите вопрос или отправьте голосовое. Чтобы выбрать режим, откройте меню и ответьте на мой вопрос.',
   '/check — проверить утверждение\n/search — найти материалы\n/research — углублённый разбор\n/chat — диалог без поиска',
   '/watch — следить каждые 30 минут\n/watches — активные темы\n/history — последние задания\n/stop номер — остановить\n/forget — удалить историю и остановить задачи',
   'Для продолжения ответьте на сводку. Текст, аудио и запросы отправляются в DeepSeek. Не передавайте конфиденциальные данные.'
@@ -42,6 +56,7 @@ export class Editor {
     if (!owner) {
       if (!cb && personal && /^\/start [a-f0-9]{48}$/.test(text) && sha(text.slice(7)) === this.pairingHash) {
         s.set('owner', chat.id);
+        await this.tg.setCommands(chat.id, menu).catch(() => console.warn('Telegram · меню недоступно'));
         await this.tg.send(chat.id, help);
       }
       return;
@@ -70,9 +85,18 @@ export class Editor {
       return this.enqueue(next, { kind:action, query:prior.question, prior:context(prior) });
     }
     const parts = text.match(/^\/([a-z]+)(?:@[\w]+)?(?:\s+([\s\S]*))?$/i);
-    const cmd = parts?.[1].toLowerCase();
+    const reply = message.reply_to_message?.message_id;
+    const prev = personal && reply && s.get(messageKey(owner, reply));
+    const cmd = parts?.[1].toLowerCase() ?? prev?.prompt;
     const query = (parts ? parts[2] ?? '' : text).trim();
     if (fromChannel && !['check','research','search'].includes(cmd)) return;
+    if (!parts && prev?.prompt && s.clock() > prev.until) return send('Выберите команду в меню ещё раз.');
+    if (personal && Object.hasOwn(prompts,cmd) && !query && !message.voice) {
+      // Bind the mode to a reply, never to the next unrelated message.
+      const asked = await this.tg.prompt(owner, prompts[cmd]);
+      s.set(messageKey(owner, asked.message_id), { prompt:cmd, until:s.clock() + 15 * 60_000 });
+      return;
+    }
     if (cmd === 'start' || cmd === 'help') return send(help);
     if (cmd === 'forget') {
       if (query !== 'ПОДТВЕРЖДАЮ') return send('Удалить задания, подписки и отчёты с VPS? Отправьте /forget ПОДТВЕРЖДАЮ. В Telegram сообщения сохранятся.');
@@ -106,9 +130,7 @@ export class Editor {
     if (cmd && !['chat','search','research','check','watch'].includes(cmd)) return send(help);
     if (!query && !message.voice) return send('Добавьте вопрос после команды или пришлите голосовое.');
     if (message.voice?.file_size > 20 * 1024 * 1024) return send('Файл больше 20 МБ. Пришлите запись частями.');
-    const reply = message.reply_to_message?.message_id;
-    const prev = reply && s.get(messageKey(owner, reply));
-    const prior = prev && context(s.report(prev.id, prev.version));
+    const prior = prev?.id && context(s.report(prev.id, prev.version));
     const voice = message.voice && { file:message.voice.file_id, seconds:message.voice.duration };
     return this.enqueue(key, { kind:cmd === 'research' ? 'deep' : cmd ?? 'auto', query:query || undefined, voice, prior });
   }

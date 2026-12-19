@@ -12,6 +12,11 @@ function canonical(address) {
     if (!['https:','http:'].includes(url.protocol) || url.username || url.password || url.port ||
         !url.hostname.includes('.') || /(?:\.local|\.onion|\.internal|\.localhost|\.\d+)$/i.test(url.hostname)) return;
     url.hash = '';
+    // A publisher may return an authentication redirect on the article path.
+    // Keep ordinary identifiers (including standalone ?code=...) intact.
+    if (url.searchParams.get('error') === 'cookies_not_supported') {
+      for (const key of ['code','state','error','error_description']) url.searchParams.delete(key);
+    }
     for (const key of [...url.searchParams.keys()]) if (/^utm_|^(fbclid|gclid)$/i.test(key)) url.searchParams.delete(key);
     return url.href;
   } catch { return; }
@@ -131,11 +136,19 @@ export function formatReport(result, full = false) {
   if (result.chat) return 'Диалог без веб-проверки\n\n' + result.summary;
   const lines = [result.question, '', result.summary];
   if (result.delta && result.changed) lines.push('', 'Изменения', result.delta);
+  const citations = new Map();
   if (result.claims.length) lines.push('', 'Основания');
-  result.claims.forEach((c, i) => {
-    lines.push('[' + (i + 1) + '] ' + c.claim, c.title + (c.date ? ' · ' + c.date.slice(0,10) : ''), c.url);
+  for (const c of result.claims) {
+    const url = canonical(c.url);
+    if (!url) continue;
+    if (!citations.has(url)) citations.set(url, {
+      number:citations.size + 1, label:c.title + (c.date ? ' · ' + c.date.slice(0,10) : '')
+    });
+    lines.push('[' + citations.get(url).number + '] ' + c.claim);
     if (full) lines.push('«' + c.quote + '»', 'SHA-256 нормализованного текста · ' + c.digest, '');
-  });
+  }
+  if (citations.size) lines.push('', 'Источники');
+  for (const [url, source] of citations) lines.push('[' + source.number + '] ' + source.label, url);
   if (result.gaps.length) lines.push('', 'Открытые вопросы', ...result.gaps.map(gap => '• ' + gap));
   if (full) {
     lines.push('', 'Поиск · ' + result.date, ...result.queries);

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sha } from '../scripts/workspace-primitives.mjs';
 import { Editor } from '../bot/editor.mjs';
+import { formatReport } from '../bot/research.mjs';
 import { BotState, box } from '../bot/state.mjs';
 import { telegram, deepseek, splitVoice, ServiceError } from '../bot/transport.mjs';
 import { pollBatch } from '../bot/poll.mjs';
@@ -61,6 +62,11 @@ function fixture(t, options = {}) {
   const sent = [], calls = [], docs = [];
   let counter = 700;
   const tg = {
+    async setCommands(owner, commands) {
+      assert.equal(owner,123);
+      this.menu = commands;
+    },
+    async prompt(owner, body) { return this.send(owner, body); },
     async send(owner, body, buttons) {
       assert.equal(owner, 123);
       sent.push({ body, buttons, id:++counter });
@@ -100,11 +106,63 @@ test('Привязка владельца только по секрету, чу
   await bot.accept(message('/start ' + code, 2, { chat:{ id:123, type:'group' } }));
   assert.equal(sent.length,0);
   await bot.accept(message('/start ' + code));
+  assert.equal(bot.tg.menu.length,10);
   await bot.accept(message('/search BILL',3,{ chat:{ id:234,type:'private' },from:{ id:234 } }));
   assert.equal(bot.state.get('owner'),123);
   assert.equal(sent.length,1);
   assert.equal(bot.state.recent().length,0);
   assert.equal(calls.length,0);
+});
+
+test('Меню относится только к личному чату, запрос требует явного ответа', async () => {
+  const requests = [];
+  const tg = telegram('dummy',async (url, opts) => {
+    requests.push([url.split('/').at(-1), JSON.parse(opts.body)]);
+    return Response.json({ ok:true,result:true });
+  });
+  await tg.setCommands(123,[]);
+  await tg.prompt(123,'Вопрос');
+  assert.deepEqual(requests,[
+    ['setMyCommands',{ scope:{ type:'chat',chat_id:123 },commands:[] }],
+    ['sendMessage',{ chat_id:123,text:'Вопрос',reply_markup:{ force_reply:true } }]
+  ]);
+});
+
+test('Выбор режима сохраняется для ответа голосом после рестарта, посторонний текст не создаёт подписку', async t => {
+  const { bot, sent, advance, restart } = fixture(t);
+  await bot.accept(message('/watch'));
+  const reply_to_message = { message_id:sent.at(-1).id };
+  assert.equal(bot.state.recent().length,0);
+  const next = restart();
+  await next.accept(message('Отдельное сообщение',2));
+  assert.equal(next.state.recent()[0].spec.kind,'auto');
+  await next.accept(message(undefined,3,{ reply_to_message, voice:{ file_id:'clip',duration:12 } }));
+  assert.equal(next.state.recent()[0].spec.kind,'watch');
+  assert.equal(next.state.recent()[0].spec.voice.file,'clip');
+  await next.accept(message('/search Другая тема',4,{ reply_to_message }));
+  assert.equal(next.state.recent()[0].spec.kind,'search');
+  advance(16 * 60_000);
+  await next.accept(message('Поздний ответ',5,{ reply_to_message }));
+  assert.equal(next.state.recent(true).length,1);
+  assert.match(sent.at(-1).body,/ещё раз/);
+});
+
+test('Список источников связывает два тезиса с одной страницей и убирает параметры сбоя входа', () => {
+  const source = { title:'Журнал', url:'https://example.org/issue?year=1869&code=test&error=cookies_not_supported', quote:sample };
+  const report = { question:'Вопрос', summary:'Сводка', gaps:[], queries:[], claims:[
+    { ...source, claim:'Тезис А' }, { ...source, claim:'Тезис Б', url:'https://example.org/issue?year=1869' },
+    { ...source, claim:'Тезис В', url:'https://example.org/index?code=book' }
+  ] };
+  for (const full of [true,false]) {
+    const text = formatReport(report,full);
+    assert.equal(text.match(/example.org\/issue/g).length,1);
+    assert.match(text,/\[1\] Тезис А/);
+    assert.match(text,/\[1\] Тезис Б/);
+    assert.match(text,/\[2\] Тезис В/);
+    assert.ok(text.includes('?year=1869'));
+    assert.ok(text.includes('?code=book'));
+    assert.doesNotMatch(text,/cookies_not_supported|code=test/);
+  }
 });
 
 test('Polling · повтор пакета, голос, продолжение диалога и отчёт с проверенной цитатой', async t => {

@@ -60,6 +60,8 @@ export function telegram(token, fetcher = fetch) {
       offset, timeout:25, limit:25, allowed_updates:['message','callback_query','channel_post']
     }, signal),
     ack:id => call('answerCallbackQuery', { callback_query_id:id }),
+    setCommands:(chat_id, commands) => call('setMyCommands', { scope:{ type:'chat', chat_id }, commands }),
+    prompt:(chat_id, text) => call('sendMessage', { chat_id, text, reply_markup:{ force_reply:true } }),
     send:(chat_id, text, buttons = []) => call('sendMessage', {
       chat_id, text, link_preview_options:{ is_disabled:true },
       ...(buttons.length ? { reply_markup:{ inline_keyboard:buttons } } : {})
