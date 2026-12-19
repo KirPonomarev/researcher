@@ -8,18 +8,19 @@ const base = fileURLToPath(new URL('../dist', import.meta.url));
 const research = process.argv.includes('--research');
 const port = Number(process.env.RESEARCHER_PORT ?? (research ? 4182 : 4173));
 const origin = 'http://127.0.0.1:' + port;
-let workspace;
+let catalog;
 let researchApi;
 if (research) {
-  const [{ LocalWorkspace }, api, corpus] = await Promise.all([
-    import('./local-workspace.mjs'), import('./research-api.mjs'),
+  const [{ WorkspaceCatalog }, api, corpus] = await Promise.all([
+    import('./workspace-catalog.mjs'), import('./research-api.mjs'),
     readFile(new URL('../data/wolves.json', import.meta.url), 'utf8').then(JSON.parse)
   ]);
   researchApi = api.researchApi;
-  workspace = new LocalWorkspace({
-    directory: process.env.RESEARCHER_WORKSPACE ?? fileURLToPath(new URL('../.researcher/wolf-study/', import.meta.url)),
-    artifacts: fileURLToPath(new URL('../data/artifacts/', import.meta.url)),
-    corpus
+  const directory = process.env.RESEARCHER_WORKSPACE ?? fileURLToPath(new URL('../.researcher/', import.meta.url));
+  catalog = new WorkspaceCatalog({
+    directory, seedCorpus: process.env.RESEARCHER_EMPTY === '1' ? null : corpus,
+    seedDirectory: process.env.RESEARCHER_WORKSPACE,
+    artifacts: fileURLToPath(new URL('../data/artifacts/', import.meta.url))
   });
 }
 const types = {
@@ -28,7 +29,7 @@ const types = {
   '.json': 'application/json;charset=utf-8', '.wasm': 'application/wasm', '.png': 'image/png'
 };
 
-createServer(async (request, response) => {
+const server = createServer(async (request, response) => {
   try {
     if (request.headers.host !== new URL(origin).host && request.headers.host !== 'localhost:' + port) {
       response.writeHead(403).end();
@@ -36,7 +37,7 @@ createServer(async (request, response) => {
     }
     const url = new URL(request.url, origin);
     if (url.pathname.startsWith('/api/')) {
-      if (workspace) await researchApi(workspace, request, response, url,
+      if (catalog) await researchApi(catalog, request, response, url,
         request.headers.host === 'localhost:' + port ? 'http://localhost:' + port : origin);
       else response.writeHead(404).end();
       return;
@@ -47,13 +48,27 @@ createServer(async (request, response) => {
       response.writeHead(404).end();
       return;
     }
-    response.writeHead(200, {
+    const headers = {
       'Content-Type': types[extname(file)] ?? 'application/octet-stream',
       'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'
-    });
+    };
+    if (catalog && pathname === '/index.html' && request.method !== 'HEAD') {
+      const html = await readFile(file, 'utf8');
+      response.writeHead(200, headers).end(html.replace('<head>',
+        '<head>\n  <meta name="researcher-mode" content="local">'));
+      return;
+    }
+    response.writeHead(200, headers);
     if (request.method === 'HEAD') response.end();
     else createReadStream(file).on('error', () => response.destroy()).pipe(response);
   } catch {
     response.writeHead(404).end();
   }
-}).listen(port, '127.0.0.1', () => console.log('Ресерчер · http://127.0.0.1:' + port));
+});
+server.listen(port, '127.0.0.1', () => console.log('Ресерчер · http://127.0.0.1:' + port));
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.once(signal, () => {
+    server.close(() => catalog?.close());
+    server.closeIdleConnections();
+  });
+}

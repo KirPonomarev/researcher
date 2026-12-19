@@ -1,3 +1,5 @@
+import { apiURL } from './local-client.js';
+
 const statuses = {
   confirmed: 'Подтверждено',
   reported: 'Сообщено',
@@ -61,7 +63,9 @@ function researchRail(engine, state) {
 
 function addCitation(id, page, state) {
   const added = state.draft.some(ref => ref.sourceId === id && ref.page === page);
-  return action(added ? 'Убрать из досье' : '+ В досье', added ? 'remove' : 'add', { id, page }, 'button-quiet citation-action');
+  const label = added ? (state.localResearch ? 'Убрать из черновика' : 'Убрать из досье')
+    : (state.localResearch ? '+ В черновик' : '+ В досье');
+  return action(label, added ? 'remove' : 'add', { id, page }, 'button-quiet citation-action');
 }
 
 function searchView(engine, state) {
@@ -195,7 +199,9 @@ function timelineView(engine, state) {
 function dossierView(engine, state) {
   const archived = state.reports.find(report => report.id === state.reportId);
   const items = archived ? archived.items : state.draft.map(ref => engine.citation(ref.sourceId, ref.page)).filter(Boolean);
-  return `${title('Досье', 'Соберите справку из выбранных фрагментов и сохраните версию с цитатами.')}
+  return `${state.localResearch
+    ? title('Черновик досье', 'Соберите справку из фрагментов. Черновики сохраняются в текущем браузере. Выпущенные исследования доступны в журнале.')
+    : title('Досье', 'Соберите справку из выбранных фрагментов и сохраните версию с цитатами.')}
     <div class="workspace-grid">
       <section class="results stack">
         ${archived ? panel(`<p class="eyebrow">Сохранённая версия</p><h2 class="panel-title">${esc(archived.title)}</h2>
@@ -229,6 +235,11 @@ export function sourceDialog(engine, state, id, page) {
   const source = engine.source(id);
   const current = source?.pages.find(item => item.page === page);
   if (!current) return '';
+  let artifactURL;
+  if (source.artifact && source.digest) {
+    artifactURL = apiURL('original/' + source.digest);
+    if (current.artifactPage) artifactURL.hash = 'page=' + current.artifactPage;
+  }
   return `<header class="source-modal-head">
     <p class="eyebrow">${esc(source.kind)} · ${esc(source.publisher)}</p>
     <h2 id="dialog-title">${esc(source.title)}</h2>
@@ -245,8 +256,8 @@ export function sourceDialog(engine, state, id, page) {
   ${current.method === 'ocr' ? '<p class="metadata">Текст распознан автоматически. Сверьте цитату со сканом.</p>' : ''}
   <div class="source-text">${esc(current.text) || 'На этой странице нет извлекаемого текста.'}</div>
   <div class="toolbar source-footer">${addCitation(id, page, state)}
-    ${source.artifact && source.digest
-      ? `<a class="button button-secondary" href="/api/original/${esc(source.digest)}${current.artifactPage ? '#page=' + current.artifactPage : ''}" target="_blank" rel="noopener">Оригинал в архиве</a>`
+    ${artifactURL
+      ? `<a class="button button-secondary" href="${esc(artifactURL.href)}" target="_blank" rel="noopener">Оригинал в архиве</a>`
       : action(source.local ? 'Скачать оригинал' : source.url ? 'Скачать выписку' : 'Скачать документ', 'original', { id })}
     ${/^https:\/\//.test(current.url ?? source.url ?? '') ? `<a class="button button-quiet" href="${esc(current.url ?? source.url)}" target="_blank" rel="noopener noreferrer">Публикация</a>` : ''}
     ${source.local ? action('Загрузить новую версию', 'import', { id }, 'button-quiet') : ''}

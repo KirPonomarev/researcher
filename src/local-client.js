@@ -1,5 +1,12 @@
+export function apiURL(path) {
+  const url = new URL('../api/' + path, import.meta.url);
+  const workspace = new URLSearchParams(location.search).get('workspace');
+  if (workspace) url.searchParams.set('workspace', workspace);
+  return url;
+}
+
 export async function api(path, body) {
-  const response = await fetch('/api/' + path, body === undefined ? {} : {
+  const response = await fetch(apiURL(path), body === undefined ? {} : {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body)
@@ -10,9 +17,9 @@ export async function api(path, body) {
 }
 
 export async function loadCorpus() {
-  const response = await fetch(new URL('../api/workspace', import.meta.url));
-  if (response.ok) return response.json();
-  if (response.status !== 404) throw new Error('Локальное хранилище недоступно.');
+  if (document.querySelector('meta[name="researcher-mode"]')?.content === 'local') {
+    return api('workspace');
+  }
   const demo = await fetch(new URL('../data/demo.json', import.meta.url));
   if (!demo.ok) throw new Error('Не удалось загрузить демонстрационные материалы.');
   return demo.json();

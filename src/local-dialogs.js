@@ -7,7 +7,10 @@ const jobStates = {
   completed: 'Завершён',
   done: 'Завершён',
   indexed: 'Проиндексирован',
-  failed: 'Ошибка'
+  failed: 'Ошибка',
+  expired: 'Истекло время обработки',
+  superseded: 'Заменена новой попыткой',
+  interrupted: 'Прервана'
 };
 
 const timeFormat = new Intl.DateTimeFormat('ru', {
@@ -86,11 +89,10 @@ export function reviewDialog(claim, sources, asOf) {
         <label class="field"><span class="field-label">Что показывает этот фрагмент</span>
           <input name="note" type="text">
         </label>
-        <label class="field"><span class="field-label">Группа происхождения</span>
-          <input name="independenceGroup" type="text" value="Не классифицировано" aria-describedby="ref-group-hint">
-          <small id="ref-group-hint">Укажите одну группу для публикаций, использующих один набор наблюдений.</small>
-        </label>
+        <p class="metadata">Независимость определяется по связям источников в журнале. Учитывайте общий набор данных при оценке тезиса.</p>
       </fieldset>` : ''}
+      <label class="field"><span class="field-label">Автор оценки</span>
+        <input name="actor" type="text" maxlength="160" placeholder="По умолчанию локальный исследователь"></label>
       <p class="form-feedback" role="status"></p>
       <button type="submit" class="button button-primary">Сохранить новую версию</button>
     </form>`;
@@ -105,16 +107,26 @@ function jobTitle(job) {
 
 function jobRow(job) {
   const retryable = ['pending', 'failed'].includes(job.state);
+  const attempts = job.attempts ?? [];
+  const expected = job.expectedPages ?? job.expectedTotal ?? job.plan?.count;
   return `<li class="claim-evidence-row">
     <strong>${esc(jobTitle(job))}</strong>
     <div class="metadata">
       <span>${esc(jobStates[job.state] || job.state)}</span>
-      ${job.pageCount == null ? '' : `<span>Страниц · ${count(job.pageCount)}</span>`}
+      ${job.pageCount == null ? '' : `<span>Фрагментов · ${count(job.pageCount)}${Number.isFinite(expected) ? ' из ' + count(expected) : ''}</span>`}
       ${time(job.updated)}
     </div>
     ${job.error ? `<p>${esc(job.error)}</p>` : ''}
-    ${retryable ? `<button type="button" class="button button-small" data-action="resume-import"
-      data-id="${esc(job.id)}">${job.state === 'failed' ? 'Повторить обработку' : 'Продолжить обработку'}</button>` : ''}
+    ${retryable || ['processing', 'running'].includes(job.state) ? `<button type="button" class="button button-small" data-action="resume-import"
+      data-id="${esc(job.id)}">${job.state === 'failed' ? 'Повторить обработку' : ['processing', 'running'].includes(job.state) ? 'Возобновить в этой вкладке' : 'Продолжить обработку'}</button>` : ''}
+    ${attempts.length ? `<details class="claim-disclosure">
+      <summary>Попытки обработки <span class="claim-count">${count(attempts)}</span></summary>
+      <ol class="operation-list">${attempts.map(attempt => `<li>
+        <div class="operation-meta"><strong>${esc(jobStates[attempt.state ?? attempt.status] || attempt.state || attempt.status || 'Попытка')}</strong>
+          ${time(attempt.startedAt ?? attempt.started ?? attempt.created)}${time(attempt.finishedAt ?? attempt.finished)}</div>
+        ${attempt.error ? `<p>${esc(attempt.error)}</p>` : ''}
+      </li>`).join('')}</ol>
+    </details>` : ''}
   </li>`;
 }
 
@@ -157,6 +169,7 @@ export function coverageDialog(summary) {
       <div><dt>Фрагменты</dt><dd>${count(fragments)}</dd></div>
       <div><dt>Оригиналы</dt><dd>${count(originals)}</dd></div>
     </dl>
+    <button type="button" class="button button-small" data-action="verify-workspace">Проверить хранилище</button>
     <section class="claim-evidence-group">
       <h3 class="panel-title">Обработка файлов <span class="claim-count">${count(jobs)}</span></h3>
       ${jobs.length ? `<ul>${jobs.map(jobRow).join('')}</ul>` : '<p>Заданий на обработку пока нет.</p>'}
@@ -169,4 +182,17 @@ export function coverageDialog(summary) {
       <h3 class="panel-title">Выпуски <span class="claim-count">${count(reports)}</span></h3>
       ${reports.length ? `<ul>${reports.map(reportRow).join('')}</ul>` : '<p>Сохранённых выпусков пока нет.</p>'}
     </section>`;
+}
+
+export function verificationDialog(result) {
+  const problems = Array.isArray(result.problems) ? result.problems : [];
+  return `<h2 id="dialog-title">Проверка хранилища</h2>
+    <p role="status">${result.ok ? 'Проверка пройдена.' : 'Обнаружены проблемы с целостностью.'} ${time(result.checkedAt)}</p>
+    <dl class="case-stats">
+      <div><dt>Источники</dt><dd>${count(result.sources)}</dd></div>
+      <div><dt>Оригиналы</dt><dd>${count(result.originals)}</dd></div>
+      <div><dt>Снимки</dt><dd>${count(result.snapshots)}</dd></div>
+    </dl>
+    ${problems.length ? `<ul class="operation-list">${problems.map(problem => `<li>${esc(problem)}</li>`).join('')}</ul>` : ''}
+    <button type="button" class="button button-small" data-action="show-coverage">Вернуться к журналу</button>`;
 }

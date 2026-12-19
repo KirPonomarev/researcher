@@ -25,7 +25,9 @@
         <button type="button" class="nav-button" data-view="entities"><span class="nav-icon icon-entities" aria-hidden="true"></span>Сущности</button>
         <button type="button" class="nav-button" data-view="relations"><span class="nav-icon icon-relations" aria-hidden="true"></span>Связи</button>
         <button type="button" class="nav-button" data-view="timeline"><span class="nav-icon icon-timeline" aria-hidden="true"></span>Хронология</button>
+        <button type="button" class="nav-button" data-view="journal" hidden><span class="nav-icon icon-journal" aria-hidden="true"></span>Журнал</button>
         <button type="button" class="nav-button" data-view="dossier"><span class="nav-icon icon-dossier" aria-hidden="true"></span><span class="nav-label">Досье</span></button>
+        <button type="button" class="nav-button" data-view="integrations" hidden><span class="nav-icon icon-relations" aria-hidden="true"></span>Интеграции</button>
       </nav>
       <div class="sidebar-foot">
         <span class="workspace-label">Демонстрационное дело</span>
@@ -33,7 +35,14 @@
       </div>
     </aside>
     <header class="app-header">
-      <div class="header-status" id="app-status" role="status">Загружаем базу…</div>
+      <div class="header-context">
+        <div class="header-status" id="app-status" role="status">Загружаем базу…</div>
+        <div class="workspace-switch" id="workspace-switch" hidden>
+          <label class="sr-only" for="workspace-picker">Активное исследование</label>
+          <select id="workspace-picker" disabled></select>
+          <button class="button button-quiet" type="button" data-action="create-workspace"><span class="plus-icon" aria-hidden="true">+</span> Новое дело</button>
+        </div>
+      </div>
       <div class="header-actions">
         <button class="button button-quiet" type="button" data-action="guide">Как пользоваться</button>
         <button class="button button-primary" type="button" data-action="import"><span class="plus-icon" aria-hidden="true">+</span> Добавить источник</button>

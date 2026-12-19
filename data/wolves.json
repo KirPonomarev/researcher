@@ -160,7 +160,8 @@
       "references": [
         "messier-1989",
         "rau-1979"
-      ]
+      ],
+      "datasetKey": "joly-messier-saskatchewan-moose"
     },
     {
       "id": "joly-erratum-2005",
@@ -183,7 +184,8 @@
       "doi": "10.1007/s00442-004-1802-1",
       "references": [
         "joly-2004"
-      ]
+      ],
+      "datasetKey": "joly-messier-saskatchewan-moose"
     },
     {
       "id": "vucetich-2004",
@@ -849,6 +851,14 @@
           ]
         }
       ]
+    }
+  ],
+  "sourceRelations": [
+    {
+      "sourceId": "joly-erratum-2005",
+      "targetId": "joly-2004",
+      "relation": "corrects",
+      "note": "Поправка перепечатывает таблицу исходной работы и относится к тому же набору наблюдений."
     }
   ]
 }

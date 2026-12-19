@@ -70,7 +70,7 @@ test('редакция и выпуск переживают повторное �
   assert.notEqual(workspace.publish().digest, first.digest);
 });
 
-test('архив возобновляет незавершённый импорт по странице, сохраняет оригинал и исключает дубликаты', t => {
+test('архив возобновляет незавершённый импорт по странице, сохраняет оригинал и исключает дубликаты', async t => {
   const open = tempWorkspace(t);
   let workspace = open();
   t.after(() => workspace.close());
@@ -79,17 +79,19 @@ test('архив возобновляет незавершённый импор�
     filename: 'experiment.txt', original: Buffer.from(text).toString('base64'),
     title: 'Проверочный источник', publisher: '', published: '2026-12-19'
   };
-  const intake = workspace.startIntake(input);
+  const intake = await workspace.startIntake(input);
+  const first = await workspace.begin(intake.id);
   assert.equal(workspace.index.source(intake.source.id), null);
-  workspace.checkpoint(intake.id, 1, { label: 'Фрагмент 1', text });
+  workspace.checkpoint(intake.id, 1, { label: 'Фрагмент 1', text }, first.token);
   workspace.close();
   workspace = open();
   assert.equal(workspace.intake(intake.id).pages[0].text, text);
   assert.equal(workspace.original(intake.id).toString(), text);
-  assert.throws(() => workspace.checkpoint(intake.id, 3, { label: 'Пропуск', text }), /последовательность/);
-  assert.throws(() => workspace.checkpoint(intake.id, 1, { label: 'Подмена', text }), /уже зафиксирован/);
-  const { source } = workspace.complete(intake.id, 1);
+  const attempt = await workspace.begin(intake.id, { takeover: true });
+  assert.throws(() => workspace.checkpoint(intake.id, 3, { label: 'Пропуск', text }, attempt.token), /последовательность/);
+  assert.throws(() => workspace.checkpoint(intake.id, 1, { label: 'Подмена', text }, attempt.token), /уже зафиксирован/);
+  const { source } = workspace.complete(intake.id, 1, attempt.token);
   assert.equal(workspace.intake(intake.id).state, 'indexed');
-  assert.equal(workspace.startIntake(input).duplicate.id, source.id);
+  assert.equal((await workspace.startIntake(input)).duplicate.id, source.id);
   assert.equal(workspace.recordSearch({ query: 'вымышленном' }).matches[0].id, source.id);
 });

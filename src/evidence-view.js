@@ -55,15 +55,21 @@ function sourceButton(item) {
 }
 
 function evidenceRow(item) {
+  const lineage = {
+    dependent: 'Связан с другим источником',
+    documented: 'Происхождение зафиксировано',
+    unassessed: 'Происхождение не оценено'
+  }[item.lineageStatus];
   return `<li class="claim-evidence-row">
       <div class="claim-citation">
         ${sourceButton(item)}
         ${item.label ? `<span class="claim-locator">${escape(item.label)}</span>` : ''}
       </div>
       ${item.note ? `<p>${escape(item.note)}</p>` : ''}
-      ${item.publisher || item.independenceGroup || item.received ? `<div class="metadata">
+      ${item.publisher || item.independenceGroup || lineage || item.received ? `<div class="metadata">
         ${item.publisher ? `<span>${escape(item.publisher)}</span>` : ''}
-        ${item.independenceGroup ? `<span>Происхождение · ${escape(item.independenceGroup)}</span>` : ''}
+        ${lineage ? `<span>${lineage}</span>` : ''}
+        ${item.independenceGroup && item.independenceGroup !== item.lineageGroup ? `<span>Группа корпуса · ${escape(item.independenceGroup)}</span>` : ''}
         ${item.received ? `<span>В архиве с ${time(item.received)}</span>` : ''}
       </div>` : ''}
     </li>`;
@@ -90,6 +96,7 @@ function revisions(entries, activeRevision) {
           <div class="metadata">
             <strong>Версия ${escape(entry.revision)}</strong>
             ${time(entry.revisionDate)}
+            ${entry.actor ? `<span>${escape(entry.actor)}</span>` : ''}
             ${entry.revision === activeRevision ? '<span>Открыта</span>' : ''}
           </div>
           ${verdict(entry.verdict)}
@@ -161,18 +168,26 @@ export function renderEvidence(engine, state) {
         </div>
         <div class="toolbar study-actions">
           <button type="button" class="button button-quiet" data-action="show-coverage">Журнал и архив</button>
-          <button type="button" class="button button-primary" data-action="export-study"${claims.length ? '' : ' disabled'}>Скачать исследование</button>
+          ${claims.length ? '<button type="button" class="button button-primary" data-action="export-study">Выпустить досье</button>' : ''}
         </div>
       </div>
       <div class="study-layout">
         <section class="study-sidebar" aria-labelledby="claim-list-title">
-          <h2 id="claim-list-title">Вопросы <span class="claim-count">${claims.length}</span></h2>
+          <div class="operation-heading">
+            <h2 id="claim-list-title">Утверждения <span class="claim-count">${claims.length}</span></h2>
+            ${!asOf && claims.length ? '<button type="button" class="button button-small" data-action="create-claim">Добавить</button>' : ''}
+          </div>
           ${claims.length ? `<ul class="claim-choices">${claims.map(claim => claimButton(claim, claim.id === selected.id)).join('')}</ul>` : ''}
           ${method(study)}
         </section>
         ${selected ? claimDetail(selected, Boolean(asOf)) : `<div id="claim-detail" class="claim-empty">
-          <h2>Нет оценок для этого среза</h2>
-          <p>Выберите более позднюю дату или откройте текущие оценки.</p>
+          <h2>${asOf ? 'Нет оценок для этого среза' : 'Что вы хотите проверить?'}</h2>
+          <p>${asOf ? 'Выберите более позднюю дату или откройте текущие оценки.'
+    : 'Запишите первый тезис. Затем найдите фрагменты в источниках, оцените их и соберите досье.'}</p>
+          ${asOf ? '' : `<div class="toolbar">
+            <button type="button" class="button button-primary" data-action="create-claim">Создать утверждение</button>
+            <button type="button" class="button" data-action="import">Добавить источник</button>
+          </div>`}
         </div>`}
       </div>
     </div>`;

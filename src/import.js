@@ -1,6 +1,7 @@
+import { decodeTextPages, maxExtractedText as maxText } from './text-extraction.js';
+
 export const maxImportBytes = 10 * 1024 * 1024;
 export const maxOcrPages = 12;
-const maxText = 750_000;
 const ocrTimeout = 90_000;
 
 export async function inspectFile(file) {
@@ -12,24 +13,6 @@ export async function inspectFile(file) {
   const hash = await crypto.subtle.digest('SHA-256', buffer);
   const digest = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
   return { buffer, digest, extension };
-}
-
-function textPages(text) {
-  const sections = text.replace(/\r\n?/g, '\n').split('\f').filter(part => part.trim());
-  const pages = [];
-  for (const section of sections) {
-    const segments = section.split(/\n\s*\n/).flatMap(paragraph => paragraph.match(/[\s\S]{1,4000}/gu) ?? []);
-    let buffer = '';
-    for (const segment of segments) {
-      if (buffer.length + segment.length > 4500) {
-        pages.push(buffer.trim());
-        buffer = '';
-      }
-      buffer += (buffer ? '\n\n' : '') + segment;
-    }
-    if (buffer.trim()) pages.push(buffer.trim());
-  }
-  return pages.map((text, i) => ({ label: 'Фрагмент ' + (i + 1), text }));
 }
 
 function recognizeImage(worker, image, report) {
@@ -85,7 +68,7 @@ async function needsOcr(page, text, ops) {
     operation === ops.paintInlineImageXObjectGroup || operation === ops.paintImageMaskXObject);
 }
 
-async function pdfPages(bytes, onProgress, { completed, onPage }) {
+async function pdfPages(bytes, onProgress, { completed, onPage, scanLimit }) {
   const { getDocument, GlobalWorkerOptions, OPS } = await import('../vendor/pdf.mjs');
   GlobalWorkerOptions.workerSrc = new URL('../vendor/pdf.worker.mjs', import.meta.url).href;
   const task = getDocument({
@@ -107,7 +90,7 @@ async function pdfPages(bytes, onProgress, { completed, onPage }) {
         pages.push(checkpoint);
         length += checkpoint.text.length;
         scanned += Number(checkpoint.method === 'ocr');
-        if (length > maxText || scanned > maxOcrPages) throw new Error('Сохранённые страницы превышают лимит обработки.');
+        if (length > maxText || scanned > scanLimit) throw new Error('Сохранённые страницы превышают лимит обработки.');
         continue;
       }
       const page = await pdf.getPage(i);
@@ -116,8 +99,8 @@ async function pdfPages(bytes, onProgress, { completed, onPage }) {
         let text = content.items.map(item => 'str' in item ? item.str + (item.hasEOL ? '\n' : ' ') : '').join('').trim();
         let method;
         if (await needsOcr(page, text, OPS)) {
-          if (++scanned > maxOcrPages) {
-            throw new Error(`Один PDF может содержать до ${maxOcrPages} страниц для распознавания. Разделите скан на части.`);
+          if (++scanned > scanLimit) {
+            throw new Error(`Один PDF может содержать до ${scanLimit} страниц для распознавания. Разделите скан на части.`);
           }
           const report = (status, progress) => onProgress({ page: i, total: pdf.numPages, status, progress });
           report('ocr-render', 0);
@@ -151,16 +134,11 @@ export async function extractPages(fileInfo, onProgress = () => {}, checkpoints 
   const { buffer, extension } = fileInfo;
   let pages;
   if (extension === 'pdf') {
-    pages = await pdfPages(buffer, onProgress, { completed, onPage });
+    pages = await pdfPages(buffer, onProgress, {
+      completed, onPage, scanLimit: checkpoints.onPage ? 150 : maxOcrPages
+    });
   } else {
-    let text;
-    try {
-      text = new TextDecoder('utf-8', { fatal: true }).decode(buffer).replace(/\0/g, '');
-    } catch {
-      throw new Error('Сохраните текстовый файл в кодировке UTF-8.');
-    }
-    if (text.length > maxText) throw new Error('В источнике слишком много текста.');
-    pages = textPages(text);
+    pages = decodeTextPages(buffer);
     for (const [i, page] of pages.entries()) {
       if (!completed.has(i + 1)) await onPage(i + 1, page);
     }

@@ -4,14 +4,16 @@ import { openStorage } from './storage.js';
 import { extractPages, inspectFile } from './import.js';
 import { esc, sourceDialog, views } from './views.js';
 import { renderEvidence } from './evidence-view.js';
-import { reviewDialog, coverageDialog } from './local-dialogs.js';
-import { api, asBase64, loadCorpus } from './local-client.js';
+import { reviewDialog, coverageDialog, verificationDialog } from './local-dialogs.js';
+import { api, apiURL, asBase64, loadCorpus } from './local-client.js';
+import { claimForm, journalForm, lineageForm, portPreviewDialog, renderIntegrations, renderJournal, restoreForm, welcomeView, workspaceForm } from './workspace-view.js';
 
 const root = document.querySelector('#view-root');
 const dialog = document.querySelector('#dialog');
 const dialogBody = document.querySelector('#dialog-body');
 const appStatus = document.querySelector('#app-status');
 const toast = document.querySelector('#toast');
+const workspacePicker = document.querySelector('#workspace-picker');
 
 let engine;
 let storage;
@@ -19,10 +21,12 @@ let toastTimer;
 let dialogSource;
 let importBusy = false;
 let localWorkspace = false;
+let workspaceId = '';
 let claimRows = [];
 let searchAttempt = 0;
 let historicalDate = '';
 let historicalRows = [];
+const overview = { data: null, error: '', loading: false };
 const importedFiles = new Map();
 const state = {
   query: '', kind: '', asOf: '', entity: '', claimId: '', localHits: null, draft: [], draftTitle: '', draftNote: '', reports: [], reportId: ''
@@ -30,10 +34,13 @@ const state = {
 
 const view = () => {
   const name = location.hash.slice(1).split('/')[0];
-  if (localWorkspace && (name === 'evidence' || !name)) return 'evidence';
+  if (localWorkspace && !name) return 'evidence';
+  if (localWorkspace && ['evidence', 'journal', 'integrations'].includes(name)) return name;
   return Object.hasOwn(views, name) ? name : 'search';
 };
 const today = () => new Date().toISOString().slice(0, 10);
+const workspaceStorageKey = () => localWorkspace ? 'local:' + workspaceId : 'current';
+const workspaceParam = () => new URL(location.href).searchParams.get('workspace');
 const workspaceState = () => ({
   draft: state.draft, draftTitle: state.draftTitle, draftNote: state.draftNote, reports: state.reports
 });
@@ -46,16 +53,19 @@ function announce(message) {
 
 function persist() {
   if (!storage) return;
-  storage.put('workspace', localWorkspace ? 'wolves' : 'current', workspaceState()).catch(() => {
+  storage.put('workspace', workspaceStorageKey(), workspaceState()).catch(() => {
     announce('Браузер не смог сохранить изменения. Скачайте досье перед закрытием.');
   });
 }
 
 function updateStatus() {
   const navButton = document.querySelector('.navigation [data-view="dossier"]');
-  if (navButton) navButton.setAttribute('aria-label', 'Досье, фрагментов ' + state.draft.length);
+  if (navButton) {
+    navButton.setAttribute('aria-label', (localWorkspace ? 'Черновик, фрагментов ' : 'Досье, фрагментов ') + state.draft.length);
+    if (localWorkspace) navButton.querySelector('.nav-label').textContent = 'Черновик';
+  }
   const local = importedFiles.size;
-  appStatus.textContent = localWorkspace ? 'Локальное исследование' : storage
+  appStatus.textContent = localWorkspace ? '' : storage
     ? (local ? 'Локальных источников · ' + local : 'Демонстрационная база')
     : 'Временная сессия';
 }
@@ -63,7 +73,13 @@ function updateStatus() {
 function render(focus = false) {
   if (!engine) return;
   const current = view();
-  root.innerHTML = current === 'evidence' ? renderEvidence(engine, state) : views[current](engine, state);
+  if (current === 'evidence') root.innerHTML = renderEvidence(engine, state);
+  else if (current === 'journal') root.innerHTML = renderJournal(engine, state, overview);
+  else if (current === 'integrations') root.innerHTML = renderIntegrations(overview);
+  else root.innerHTML = views[current](engine, state);
+  if (['journal', 'integrations'].includes(current) && !overview.data && !overview.loading && !overview.error) {
+    void loadOverview();
+  }
   if (current === 'evidence' && state.asOf && state.asOf !== historicalDate) void loadHistorical(state.asOf);
   for (const button of document.querySelectorAll('.navigation button[data-view]')) {
     if (button.dataset.view === current) button.setAttribute('aria-current', 'page');
@@ -80,6 +96,54 @@ function navigate(current) {
   if (dialog.open) dialog.close();
   if (location.hash === '#' + current) render(true);
   else location.hash = current;
+}
+
+function goToWorkspace(id) {
+  if (!id || id === workspaceId) return;
+  if (importBusy) {
+    workspacePicker.value = workspaceId;
+    announce('Дождитесь сохранения текущего импорта.');
+    return;
+  }
+  const url = new URL(location.href);
+  url.searchParams.set('workspace', id);
+  url.hash = 'evidence';
+  location.assign(url);
+}
+
+async function loadWorkspaces() {
+  const current = { id: workspaceId, title: engine.study?.title || engine.case.title };
+  const fill = items => {
+    const values = items.some(item => item.id === workspaceId) ? items : [current, ...items];
+    workspacePicker.replaceChildren(...values.map(item => new Option(item.title, item.id)));
+    workspacePicker.value = workspaceId;
+    workspacePicker.disabled = values.length < 2;
+  };
+  fill([current]);
+  try {
+    fill(await api('workspaces'));
+  } catch (error) {
+    announce('Не удалось загрузить список дел. ' + error.message);
+  }
+}
+
+function invalidateOverview() {
+  overview.data = null;
+  overview.error = '';
+}
+
+async function loadOverview() {
+  if (overview.loading) return;
+  overview.loading = true;
+  try {
+    overview.data = await api('coverage');
+    overview.error = '';
+  } catch (error) {
+    overview.error = error.message || 'Журнал временно недоступен.';
+  } finally {
+    overview.loading = false;
+    if (['journal', 'integrations'].includes(view())) render();
+  }
 }
 
 function refreshFrom(target) {
@@ -185,7 +249,7 @@ async function submitImport(form) {
         feedback.textContent = 'Этот файл уже в базе · ' + job.duplicate.title;
         return;
       }
-      await processLocalImport(job, info, feedback);
+      await processLocalImport(job, info, feedback, false);
       return;
     }
     const previous = form.dataset.previous && engine.source(form.dataset.previous);
@@ -225,28 +289,40 @@ async function submitImport(form) {
   }
 }
 
-async function processLocalImport(job, info, feedback) {
+function showIndexedSource(source, feedback) {
+  if (!engine.source(source.id)) engine.addSource(source);
+  state.asOf = '';
+  state.kind = '';
+  state.localHits = null;
+  searchAttempt++;
+  invalidateOverview();
+  render();
+  if (dialog.open && dialogBody.contains(feedback)) openSource(source.id, 1);
+  announce('Оригинал и индекс сохранены на диске.');
+}
+
+async function processLocalImport(job, info, feedback, takeover) {
+  const { token, pages: savedPages, indexed, source: existingSource } = await api('intake/' + job.id + '/begin', { takeover });
+  if (indexed) {
+    showIndexedSource(existingSource, feedback);
+    return;
+  }
   try {
     const pages = await extractPages(info, ({ page, total, status, progress }) => {
       const percent = status === 'ocr-recognize' && Number.isFinite(progress) ? ' · ' + Math.round(progress * 100) + '%' : '';
       feedback.textContent = 'Распознаём страницу ' + page + ' из ' + total + percent;
     }, {
-      completed: new Map(job.pages.map(page => [page.page, page])),
+      completed: new Map(savedPages.map(page => [page.page, page])),
       onPage: async (page, value) => {
-        await api('intake/' + job.id + '/page', { page, ...value });
+        await api('intake/' + job.id + '/page', { page, ...value, token });
         feedback.textContent = 'Сохранено страниц или фрагментов · ' + page;
       }
     });
-    const { source } = await api('intake/' + job.id + '/complete', { total: pages.length });
-    if (!engine.source(source.id)) engine.addSource(source);
-    state.asOf = '';
-    state.kind = '';
-    state.localHits = null;
-    render();
-    if (dialog.open && dialogBody.contains(feedback)) openSource(source.id, 1);
-    announce('Оригинал и индекс сохранены на диске.');
+    const { source } = await api('intake/' + job.id + '/complete', { total: pages.length, token });
+    showIndexedSource(source, feedback);
   } catch (error) {
-    await api('intake/' + job.id + '/fail', { error: error.message.slice(0, 600) }).catch(() => {});
+    await api('intake/' + job.id + '/fail', { error: error.message.slice(0, 600), token }).catch(() => {});
+    invalidateOverview();
     throw error;
   }
 }
@@ -257,10 +333,10 @@ async function resumeImport(id) {
   openDialog('<h2 id="dialog-title">Возобновление импорта</h2><p class="form-feedback" role="status">Открываем оригинал из архива…</p>');
   const feedback = dialogBody.querySelector('.form-feedback');
   try {
-    const [job, response] = await Promise.all([api('intake/' + id), fetch('/api/original/' + id)]);
+    const [job, response] = await Promise.all([api('intake/' + id), fetch(apiURL('original/' + id))]);
     if (!response.ok) throw new Error('Оригинал не найден в архиве.');
     const file = new File([await response.blob()], job.source.filename);
-    await processLocalImport(job, await inspectFile(file), feedback);
+    await processLocalImport(job, await inspectFile(file), feedback, true);
   } catch (error) {
     feedback.textContent = error.message;
   } finally {
@@ -286,7 +362,7 @@ function original(id) {
     return;
   }
   if (localWorkspace && source.digest) {
-    void fetch('/api/original/' + source.digest).then(async response => {
+    void fetch(apiURL('original/' + source.digest)).then(async response => {
       if (!response.ok) throw new Error('Оригинал не найден в архиве.');
       download(source.filename, await response.blob());
     }).catch(error => announce(error.message));
@@ -397,22 +473,20 @@ async function saveReview(form) {
   const nextRef = values.get('addRef');
   if (nextRef) {
     const [sourceId, page] = nextRef.split('/');
-    const knownGroup = claimRows.flatMap(row => row.evidence)
-      .find(ref => ref.sourceId === sourceId)?.independenceGroup;
-    const independenceGroup = values.get('independenceGroup').trim() || knownGroup || sourceId;
     keys.set(nextRef, { sourceId, page: Number(page),
-      stance: values.get('stance'), note: values.get('note'), independenceGroup });
+      stance: values.get('stance'), note: values.get('note') });
   }
   const button = form.querySelector('button[type="submit"]');
   button.disabled = true;
   try {
     const updated = await api('claims/' + id + '/review', {
       expectedRevision: Number(revision), verdict: values.get('verdict'), reasoning: values.get('reasoning'),
-      evidence: [...keys.values()]
+      actor: values.get('actor')?.trim() || undefined, evidence: [...keys.values()]
     });
     claimRows = claimRows.map(row => row.id === id ? updated : row);
     historicalDate = '';
     historicalRows = [];
+    invalidateOverview();
     if (dialog.open && dialogBody.contains(form)) dialog.close();
     render();
     root.querySelector('#claim-detail')?.focus({ preventScroll: true });
@@ -427,16 +501,20 @@ async function saveReview(form) {
 }
 
 async function runLocalSearch() {
+  if (!localWorkspace || view() !== 'search' || !state.query.trim()) return;
   const attempt = ++searchAttempt;
   state.localHits = null;
   try {
     const { matches } = await api('search', { query: state.query, asOf: state.asOf, kind: state.kind });
+    invalidateOverview();
     if (attempt !== searchAttempt) return;
     state.localHits = matches;
     if (view() === 'search') {
-      const wasSearch = document.activeElement?.classList.contains('search-input');
+      const activeName = root.contains(document.activeElement) ? document.activeElement.name : '';
       render();
-      if (wasSearch) root.querySelector('.search-input')?.focus({ preventScroll: true });
+      if (activeName && ['query', 'kind', 'asOf'].includes(activeName)) {
+        root.querySelector('[name="' + activeName + '"]')?.focus({ preventScroll: true });
+      }
     }
   } catch (error) {
     announce(error.message);
@@ -445,7 +523,10 @@ async function runLocalSearch() {
 
 async function showCoverage() {
   try {
-    openDialog(coverageDialog(await api('coverage')));
+    const data = await api('coverage');
+    overview.data = data;
+    overview.error = '';
+    openDialog(coverageDialog(data));
   } catch (error) {
     announce(error.message);
   }
@@ -456,9 +537,141 @@ async function downloadStudy(id) {
     const result = id ? await api('reports/' + id) : await api('reports', { asOf: state.asOf });
     download('researcher-study-' + result.created.slice(0, 10) + '-' + result.id.slice(0, 8) + '.md',
       new Blob([result.markdown], { type: 'text/markdown;charset=utf-8' }));
-    if (!id) announce('Версия досье сохранена с контрольной суммой.');
+    if (!id) {
+      invalidateOverview();
+      announce('Версия досье сохранена с контрольной суммой.');
+    }
   } catch (error) {
     announce(error.message);
+  }
+}
+
+function nonemptyLines(value) {
+  return String(value || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+}
+
+async function submitWorkspaceAction(form) {
+  const feedback = form.querySelector('.form-feedback');
+  const button = form.querySelector('button[type="submit"]');
+  if (button.disabled) return;
+  button.disabled = true;
+  feedback.textContent = '';
+  const data = new FormData(form);
+  const get = name => data.get(name)?.trim?.() || '';
+  try {
+    switch (form.id) {
+      case 'workspace-form': {
+        const workspace = await api('workspaces', {
+          title: get('title'), question: get('question'), scope: get('scope'),
+          protocol: nonemptyLines(get('protocol')), limitations: nonemptyLines(get('limitations'))
+        });
+        goToWorkspace(workspace.id);
+        return;
+      }
+      case 'claim-form': {
+        const claim = await api('claims', {
+          question: get('question'), statement: get('statement'), category: get('category') || undefined,
+          horizon: get('horizon') || undefined, reasoning: get('reasoning') || undefined
+        });
+        claimRows = [...claimRows, claim];
+        state.claimId = claim.id;
+        historicalDate = '';
+        historicalRows = [];
+        state.asOf = '';
+        invalidateOverview();
+        dialog.close();
+        render();
+        root.querySelector('#claim-detail')?.focus({ preventScroll: true });
+        announce('Утверждение создано.');
+        return;
+      }
+      case 'journal-form': {
+        const [sourceId, page] = get('sourceRef').split('/');
+        await api('actions', {
+          kind: get('kind'), note: get('note'), sourceId: sourceId || undefined,
+          page: page ? Number(page) : undefined,
+          claimId: get('claimId') || undefined
+        });
+        dialog.close();
+        invalidateOverview();
+        render();
+        announce('Запись добавлена в журнал.');
+        return;
+      }
+      case 'lineage-form': {
+        const sourceId = get('sourceId');
+        const targetId = get('targetId');
+        if (sourceId === targetId) throw new Error('Выберите два разных источника.');
+        await api('lineage', { sourceId, targetId, relation: get('relation'), note: get('note') });
+        const current = await api('claims');
+        if (Array.isArray(current)) claimRows = current;
+        historicalDate = '';
+        historicalRows = [];
+        dialog.close();
+        invalidateOverview();
+        render();
+        announce('Связь источников сохранена.');
+        return;
+      }
+      case 'restore-form': {
+        const archive = data.get('archive');
+        if (!archive?.size) throw new Error('Выберите файл резервной копии.');
+        let backup;
+        try {
+          backup = JSON.parse(await archive.text());
+        } catch {
+          throw new Error('Файл не удалось прочитать как резервную копию JSON.');
+        }
+        feedback.textContent = 'Проверяем содержимое копии…';
+        const workspace = await api('restore', { backup });
+        goToWorkspace(workspace.id);
+        return;
+      }
+    }
+  } catch (error) {
+    feedback.textContent = error.message || 'Не удалось сохранить изменения.';
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function downloadBackup(button) {
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    const archive = await api('backup');
+    const file = 'researcher-' + workspaceId + '-' + today() + '.json';
+    download(file, new Blob([JSON.stringify(archive)], { type: 'application/json;charset=utf-8' }));
+    announce('Резервная копия скачана.');
+  } catch (error) {
+    announce(error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function previewPort(id, button) {
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    const result = await api('ports/' + id + '/preview', { question: engine.study.question, maxItems: 3 });
+    openDialog(portPreviewDialog(result));
+  } catch (error) {
+    announce(error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function verifyWorkspace(button) {
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    openDialog(verificationDialog(await api('verify')));
+  } catch (error) {
+    announce(error.message);
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -470,13 +683,22 @@ document.addEventListener('click', event => {
     dialog.close();
     return;
   }
-  if (!engine) return;
+  if (!engine && !(localWorkspace && ['create-workspace', 'restore-workspace', 'select-workspace'].includes(task))) return;
   if (pageView) {
     navigate(pageView);
     return;
   }
   switch (task) {
     case 'guide': openGuide(); break;
+    case 'create-workspace': if (localWorkspace && !importBusy) openDialog(workspaceForm()); break;
+    case 'select-workspace': if (localWorkspace) goToWorkspace(id); break;
+    case 'create-claim': if (localWorkspace && !state.asOf) openDialog(claimForm()); break;
+    case 'log-action': if (localWorkspace) openDialog(journalForm(engine.sources().map(source => engine.source(source.id)), claimRows, '')); break;
+    case 'link-source': if (localWorkspace) openDialog(lineageForm(engine.sources())); break;
+    case 'backup-workspace': if (localWorkspace) void downloadBackup(target); break;
+    case 'restore-workspace': if (localWorkspace && !importBusy) openDialog(restoreForm()); break;
+    case 'preview-port': if (localWorkspace) void previewPort(id, target); break;
+    case 'refresh-overview': invalidateOverview(); void loadOverview(); break;
     case 'claim':
       state.claimId = id;
       refreshFrom(target);
@@ -484,6 +706,7 @@ document.addEventListener('click', event => {
       break;
     case 'review-claim': openReview(id); break;
     case 'show-coverage': void showCoverage(); break;
+    case 'verify-workspace': if (localWorkspace) void verifyWorkspace(target); break;
     case 'export-study': void downloadStudy(); break;
     case 'download-study': void downloadStudy(id); break;
     case 'resume-import': void resumeImport(id); break;
@@ -492,8 +715,15 @@ document.addEventListener('click', event => {
     case 'original': original(id); break;
     case 'add': markDraft(id, Number(page), true, target); break;
     case 'remove': markDraft(id, Number(page), false, target); break;
-    case 'clear-date': state.asOf = ''; state.localHits = null; searchAttempt++; render(); root.querySelector('[name="asOf"]')?.focus(); break;
-    case 'demo-date': state.asOf = engine.case.snapshotDate; state.localHits = null; searchAttempt++; render(); root.querySelector('[name="asOf"]')?.focus(); break;
+    case 'clear-date':
+    case 'demo-date':
+      state.asOf = task === 'clear-date' ? '' : engine.case.snapshotDate;
+      state.localHits = null;
+      searchAttempt++;
+      render();
+      root.querySelector('[name="asOf"]')?.focus();
+      void runLocalSearch();
+      break;
     case 'entity': state.entity = id; refreshFrom(target); break;
     case 'show-graph': state.entity = id; navigate('relations'); break;
     case 'report': state.reportId = id; render(true); break;
@@ -504,6 +734,10 @@ document.addEventListener('click', event => {
 
 document.addEventListener('change', event => {
   const input = event.target;
+  if (input === workspacePicker && localWorkspace) {
+    goToWorkspace(input.value);
+    return;
+  }
   if (input.name === 'page' && dialog.contains(input)) {
     openSource(input.dataset.id, Number(input.value));
     return;
@@ -514,6 +748,7 @@ document.addEventListener('change', event => {
     searchAttempt++;
     render();
     root.querySelector('[name="' + input.name + '"]')?.focus({ preventScroll: true });
+    if (input.name !== 'entity') void runLocalSearch();
   }
 });
 
@@ -535,7 +770,7 @@ document.addEventListener('submit', event => {
     state.query = form.elements.query.value.trim();
     state.localHits = null;
     render();
-    if (localWorkspace) void runLocalSearch();
+    void runLocalSearch();
     root.querySelector('.search-input')?.focus({ preventScroll: true });
   } else if (form.id === 'import-form') {
     event.preventDefault();
@@ -546,6 +781,9 @@ document.addEventListener('submit', event => {
   } else if (form.id === 'review-form') {
     event.preventDefault();
     void saveReview(form);
+  } else if (['workspace-form', 'claim-form', 'journal-form', 'lineage-form', 'restore-form'].includes(form.id)) {
+    event.preventDefault();
+    void submitWorkspaceAction(form);
   }
 });
 
@@ -562,17 +800,36 @@ async function start() {
       openStorage().catch(() => null)
     ]);
     localWorkspace = Boolean(corpus.localWorkspace);
+    if (corpus.welcome) {
+      document.querySelector('.app-shell').classList.add('is-welcome');
+      document.querySelector('.brand').href = './';
+      document.querySelector('.brand').setAttribute('aria-label', 'Ресерчер');
+      appStatus.textContent = 'Локальное хранилище';
+      root.innerHTML = welcomeView(corpus.workspaces || []);
+      return;
+    }
     engine = new ResearchIndex(sqlite, corpus);
     storage = database;
     if (localWorkspace) {
-      claimRows = corpus.claimRows;
+      claimRows = corpus.claimRows ?? [];
+      workspaceId = corpus.workspace?.id || workspaceParam() || corpus.study.id;
+      state.localResearch = true;
       engine.study = corpus.study;
       engine.claims = ({ asOf } = {}) => asOf ? historicalClaims(asOf) : claimRows;
-      document.querySelector('[data-view="evidence"]').hidden = false;
+      for (const section of ['evidence', 'journal', 'integrations']) {
+        document.querySelector('[data-view="' + section + '"]').hidden = false;
+      }
+      document.querySelector('#workspace-switch').hidden = false;
       document.querySelector('.brand').href = '#evidence';
       document.querySelector('.brand').setAttribute('aria-label', 'Ресерчер, доказательства');
       document.querySelector('.workspace-label').textContent = 'Исследовательское дело';
       document.querySelector('.workspace-name').textContent = corpus.case.title;
+      if (!workspaceParam()) {
+        const url = new URL(location.href);
+        url.searchParams.set('workspace', workspaceId);
+        window.history.replaceState(null, '', url);
+      }
+      void loadWorkspaces();
     }
     state.query = corpus.case.defaultQuery;
     state.entity = corpus.case.leadEntity;
@@ -581,7 +838,8 @@ async function start() {
       try {
         const [imports, saved] = await Promise.all([
           localWorkspace ? [] : storage.all('imports'),
-          storage.get('workspace', localWorkspace ? 'wolves' : 'current')
+          storage.get('workspace', workspaceStorageKey()).then(record =>
+            record ?? (workspaceId === 'wolf-moose-evidence' ? storage.get('workspace', 'wolves') : undefined))
         ]);
         imports.sort((a, b) => a.source.version - b.source.version);
         for (const item of imports) {

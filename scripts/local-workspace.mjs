@@ -1,36 +1,14 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, existsSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { ResearchIndex } from '../src/engine.js';
 import { StudyIndex, stances, verdicts } from '../src/study.js';
 
-const today = () => new Date().toISOString().slice(0, 10);
-const stamp = () => new Date().toISOString();
-const sha = value => createHash('sha256').update(value).digest('hex');
-const digestPattern = /^[a-f0-9]{64}$/;
-export class WorkspaceError extends Error {
-  constructor(message, status = 400) {
-    super(message);
-    this.status = status;
-  }
-}
+import { IntakeLedger } from './intake-ledger.mjs';
+import { blankOrDate, day as today, digestPattern, now as stamp, putOriginal, sha, text, WorkspaceError } from './workspace-primitives.mjs';
 
-function text(value, max, label) {
-  if (typeof value !== 'string' || value.length > max) throw new WorkspaceError('Проверьте поле «' + label + '».');
-  return value.trim();
-}
-
-function validDate(value) {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const parsed = new Date(value + 'T00:00:00Z');
-  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
-}
-
-function blankOrDate(asOf) {
-  if (asOf && !validDate(asOf)) throw new WorkspaceError('Укажите дату в формате ГГГГ-ММ-ДД.');
-  return asOf ?? '';
-}
+export { WorkspaceError };
 
 function database(file) {
   const native = new DatabaseSync(file);
@@ -84,22 +62,15 @@ const operationsSchema = `
     id TEXT PRIMARY KEY, created TEXT NOT NULL, digest TEXT NOT NULL,
     snapshot TEXT NOT NULL, markdown TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS port_previews (
+    id TEXT PRIMARY KEY, created TEXT NOT NULL, port TEXT NOT NULL, payload TEXT NOT NULL
+  );
 `;
 
-function putOriginal(directory, digest, bytes) {
-  const target = join(directory, digest);
-  if (!existsSync(target)) {
-    try {
-      writeFileSync(target, bytes, { flag: 'wx', mode: 0o600 });
-    } catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-    }
-  }
-  if (sha(readFileSync(target)) !== digest) throw new Error('Контрольная сумма оригинала не совпадает с архивом.');
-}
-
 export class LocalWorkspace {
-  constructor({ directory, corpus, artifacts }) {
+  constructor({ directory, corpus, artifacts, workspaceId = corpus.study.id, clock }) {
+    this.workspaceId = workspaceId;
+    this.directory = directory;
     this.corpus = structuredClone(corpus);
     this.blobs = join(directory, 'originals');
     mkdirSync(this.blobs, { recursive: true, mode: 0o700 });
@@ -119,15 +90,24 @@ export class LocalWorkspace {
       putOriginal(this.blobs, source.digest, bytes);
     }
     const db = database(join(directory, 'research.sqlite'));
+    if (db.selectValue('PRAGMA user_version') > 2) {
+      db.close();
+      throw new WorkspaceError('Эта папка требует более новой версии приложения.', 409);
+    }
     const initialize = !db.selectValue("SELECT name FROM sqlite_schema WHERE name = 'sources'");
     this.index = new ResearchIndex(null, this.corpus, { db, initialize });
-    this.study = new StudyIndex(this.index, this.corpus.study, this.corpus.claims);
+    this.study = new StudyIndex(this.index, this.corpus.study, this.corpus.claims, {
+      sources: this.corpus.sources, links: this.corpus.sourceRelations
+    });
     db.exec(operationsSchema);
+    this.ledger = new IntakeLedger(this.index, this.blobs, digest => this.original(digest), { clock });
+    db.exec('PRAGMA user_version = 2');
   }
 
   bundle(asOf = '') {
     return {
       ...this.corpus,
+      workspace: { id: this.workspaceId, title: this.corpus.study.title },
       sources: this.index.sources().map(row => this.index.source(row.id)),
       claimRows: this.study.claims({ asOf: blankOrDate(asOf) }),
       localWorkspace: true
@@ -143,105 +123,13 @@ export class LocalWorkspace {
     return bytes;
   }
 
-  startIntake(input) {
-    const filename = basename(text(input.filename, 260, 'имя файла'));
-    const extension = filename.split('.').pop().toLowerCase();
-    if (!filename.includes('.') || !['pdf', 'txt', 'md'].includes(extension)) {
-      throw new WorkspaceError('Поддерживается импорт PDF, TXT и Markdown.');
-    }
-    if (!validDate(input.published)) throw new WorkspaceError('Проверьте дату публикации.');
-    if (typeof input.original !== 'string' || input.original.length > 14_000_000) {
-      throw new WorkspaceError('Файл превышает лимит 10 МБ.');
-    }
-    const bytes = Buffer.from(input.original, 'base64');
-    if (!bytes.length || bytes.length > 10 * 1024 * 1024 || bytes.toString('base64') !== input.original) {
-      throw new WorkspaceError('Оригинал пуст или не прошёл проверку формата.');
-    }
-    const digest = sha(bytes);
-    const duplicate = this.index.findDuplicate(digest);
-    if (duplicate) return { duplicate };
-    const previous = input.previousId && this.index.source(text(input.previousId, 100, 'идентификатор версии'));
-    if (input.previousId && (!previous?.local || this.index.versions(previous.id)[0].id !== previous.id)) {
-      throw new WorkspaceError('Для обновления выберите последнюю пользовательскую версию.');
-    }
-    const source = {
-      id: 'local-' + digest, title: text(input.title, 160, 'название') || filename.slice(0, 160),
-      publisher: text(input.publisher, 120, 'издатель') || 'Локальный источник',
-      kind: previous?.kind ?? 'Файл пользователя', published: input.published, received: today(),
-      filename, digest, version: (previous?.version ?? 0) + 1, previousId: previous?.id,
-      coverage: 'Текст извлечён из локально переданного оригинала. Содержание требует проверки.',
-      local: true
-    };
-    putOriginal(this.blobs, digest, bytes);
-    const now = stamp();
-    this.index.write("INSERT OR IGNORE INTO intake VALUES (?, ?, 'pending', ?, ?, NULL)", [
-      digest, JSON.stringify(source), now, now
-    ]);
-    return this.intake(digest);
-  }
-
-  intake(id) {
-    if (!digestPattern.test(id)) throw new WorkspaceError('Импорт не найден.', 404);
-    const row = this.index.db.selectObject('SELECT * FROM intake WHERE id = ?', [id]);
-    if (!row) throw new WorkspaceError('Импорт не найден.', 404);
-    return {
-      ...row, source: JSON.parse(row.source),
-      pages: this.index.db.selectObjects('SELECT page, label, text, method FROM intake_pages WHERE intakeId = ? ORDER BY page', [id])
-    };
-  }
-
-  intakeList() {
-    return this.index.db.selectObjects(`
-      SELECT i.id, i.state, i.source, i.updated, i.error, count(p.page) AS pageCount
-      FROM intake i LEFT JOIN intake_pages p ON i.id = p.intakeId GROUP BY i.id ORDER BY i.updated DESC LIMIT 50
-    `).map(row => ({ ...row, source: JSON.parse(row.source) }));
-  }
-
-  checkpoint(id, page, value) {
-    const job = this.intake(id);
-    if (job.state === 'indexed') return { indexed: true };
-    if (!Number.isSafeInteger(page) || page < 1 || page > 600 || page > job.pages.length + 1) {
-      throw new WorkspaceError('Нарушена последовательность страниц.');
-    }
-    const label = text(value.label, 150, 'локатор');
-    const body = text(value.text, 750_000, 'текст страницы');
-    const method = value.method === 'ocr' ? 'ocr' : null;
-    const previous = job.pages.find(item => item.page === page);
-    if (previous && (previous.text !== body || previous.label !== label || previous.method !== method)) {
-      throw new WorkspaceError('Результат страницы уже зафиксирован.', 409);
-    }
-    this.index.db.transaction(() => {
-      this.index.write('INSERT OR IGNORE INTO intake_pages VALUES (?, ?, ?, ?, ?)', [id, page, label, body, method]);
-      this.index.write("UPDATE intake SET state = 'pending', updated = ?, error = NULL WHERE id = ?", [stamp(), id]);
-    });
-    return { page };
-  }
-
-  complete(id, expected) {
-    const job = this.intake(id);
-    if (!Number.isSafeInteger(expected) || expected !== job.pages.length || !job.pages.some(page => page.text)) {
-      throw new WorkspaceError('Архив не содержит полного извлечения с непустым текстом.');
-    }
-    const source = { ...job.source, pages: job.pages };
-    this.index.db.transaction(() => {
-      if (!this.index.source(source.id)) {
-        const parent = source.previousId;
-        if (parent && this.index.versions(parent)[0]?.id !== parent) {
-          throw new WorkspaceError('У исходной версии уже появился другой преемник.', 409);
-        }
-        this.index.insertSource(source);
-      }
-      this.index.write("UPDATE intake SET state = 'indexed', updated = ?, error = NULL WHERE id = ?", [stamp(), id]);
-    });
-    return { source };
-  }
-
-  fail(id, error) {
-    this.intake(id);
-    this.index.write("UPDATE intake SET state = 'failed', updated = ?, error = ? WHERE id = ? AND state <> 'indexed'", [
-      stamp(), text(error, 600, 'ошибка'), id
-    ]);
-  }
+  startIntake(input) { return this.ledger.start(input); }
+  intake(id) { return this.ledger.intake(id); }
+  intakeList() { return this.ledger.list(); }
+  begin(id, options) { return this.ledger.begin(id, options); }
+  checkpoint(id, page, value, token) { return this.ledger.checkpoint(id, page, value, token); }
+  complete(id, expected, token) { return this.ledger.complete(id, expected, token); }
+  fail(id, error, token) { return this.ledger.fail(id, error, token); }
 
   recordSearch(input) {
     const query = text(input.query, 256, 'поисковый запрос');
@@ -261,10 +149,10 @@ export class LocalWorkspace {
     }
     return this.study.review(id, input.expectedRevision, {
       revisionDate: today(), verdict: input.verdict, reasoning: text(input.reasoning, 5000, 'обоснование'),
+      actor: input.actor,
       evidence: input.evidence.map(ref => ({
         sourceId: text(ref.sourceId, 100, 'источник'), page: Number(ref.page), stance: ref.stance,
-        note: text(ref.note ?? '', 1200, 'заметка'),
-        independenceGroup: text(ref.independenceGroup, 100, 'группа источника')
+        note: text(ref.note ?? '', 1200, 'заметка')
       }))
     });
   }
@@ -276,21 +164,29 @@ export class LocalWorkspace {
       ...claim,
       evidence: claim.evidence.map(ref => ({
         ...this.index.citation(ref.sourceId, ref.page), stance: ref.stance, note: ref.note,
-        independenceGroup: ref.independenceGroup
+        independenceGroup: ref.independenceGroup, lineageStatus: ref.lineageStatus,
+        lineageGroup: ref.lineageGroup, lineageRoots: ref.lineageRoots,
+        lineageSnapshot: ref.lineageSnapshot, doi: ref.doi
       }))
     }));
     if (!claims.length) throw new WorkspaceError('На выбранную дату ещё нет редакций.');
     const manifest = this.index.sources({ asOf: date }).map(row => {
       const source = this.index.source(row.id);
+      const manifest = source.digest && this.index.db.selectValue('SELECT manifest FROM intake WHERE id = ?', [source.digest]);
       return {
         id: source.id, version: source.version, artifactSha256: source.digest,
-        projectionSha256: sha(JSON.stringify(source.pages)), url: source.url
+        projectionSha256: sha(JSON.stringify(source.pages)), url: source.url,
+        extraction: manifest ? JSON.parse(manifest) : null
       };
     });
     const runs = this.index.db.selectObjects('SELECT * FROM search_runs ORDER BY id').filter(run =>
       !date || run.searchedAt.slice(0, 10) <= date
     ).map(run => ({ ...run, hits: JSON.parse(run.hits) }));
-    const snapshot = { study, asOf: date || null, manifest, claims, runs };
+    const snapshot = {
+      schemaVersion: 2, study, asOf: date || null, manifest, claims, runs,
+      lineage: this.study.lineage({ asOf: date }),
+      actions: this.study.actions({ asOf: date, limit: 500 })
+    };
     const digest = sha(JSON.stringify(snapshot));
     const id = randomUUID();
     const created = stamp();
@@ -304,6 +200,7 @@ export class LocalWorkspace {
   report(id) {
     const row = this.index.db.selectObject('SELECT * FROM study_reports WHERE id = ?', [id]);
     if (!row) throw new WorkspaceError('Версия досье не найдена.', 404);
+    if (sha(row.snapshot) !== row.digest) throw new WorkspaceError('Хеш сохранённого снимка не совпадает.', 409);
     return { ...row, snapshot: JSON.parse(row.snapshot) };
   }
 
@@ -320,7 +217,46 @@ export class LocalWorkspace {
       queries: db.selectObjects('SELECT searchedAt, query, kind, asOf, hits FROM search_runs ORDER BY id DESC LIMIT 50')
         .map(row => ({ ...row, count: JSON.parse(row.hits).length })),
       reports: this.reports(),
-      jobs: this.intakeList()
+      jobs: this.intakeList(), actions: this.study.actions({ limit: 50 }),
+      lineage: this.study.lineage(),
+      previews: db.selectObjects('SELECT * FROM port_previews ORDER BY created DESC LIMIT 20').map(row =>
+        ({ id: row.id, created: row.created, port: row.port, ...JSON.parse(row.payload) }))
+
+    };
+  }
+
+  recordPreview(result) {
+    this.index.write('INSERT OR IGNORE INTO port_previews VALUES (?, ?, ?, ?)', [
+      result.requestId, stamp(), result.port, JSON.stringify(result)
+    ]);
+    return result;
+  }
+
+  verify() {
+    const { db } = this.index;
+    const problems = [];
+    if (db.selectValue('PRAGMA quick_check') !== 'ok') problems.push('SQLite сообщил об ошибке целостности.');
+    if (db.selectObjects('PRAGMA foreign_key_check').length) problems.push('Есть ссылки на отсутствующие записи.');
+    const stale = db.selectValue(`
+      SELECT count(*) FROM pages p JOIN sources s ON s.id = p.sourceId
+      LEFT JOIN search_index f ON f.rowid = p.id WHERE f.rowid IS NULL OR f.title <> s.title OR f.text <> p.text
+    `);
+    if (stale || db.selectValue('SELECT count(*) FROM search_index') !== db.selectValue('SELECT count(*) FROM pages')) {
+      problems.push('Поисковый индекс расходится с таблицей фрагментов.');
+    }
+    const ids = db.selectObjects('SELECT digest FROM sources WHERE digest IS NOT NULL UNION SELECT id AS digest FROM intake');
+    const originalIds = new Set(ids.map(row => row.digest));
+    for (const digest of originalIds) {
+      try { this.original(digest); } catch { problems.push('Оригинал отсутствует или повреждён · ' + digest); }
+    }
+    const orphaned = readdirSync(this.blobs).filter(name => digestPattern.test(name) && !originalIds.has(name)).length;
+    const snapshots = db.selectObjects('SELECT id, digest, snapshot FROM study_reports');
+    for (const row of snapshots) {
+      if (sha(row.snapshot) !== row.digest) problems.push('Снимок досье не прошёл проверку · ' + row.id);
+    }
+    return {
+      ok: !problems.length, checkedAt: stamp(), sources: db.selectValue('SELECT count(*) FROM sources'),
+      originals: ids.length, snapshots: snapshots.length, orphaned, problems
     };
   }
 
