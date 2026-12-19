@@ -1,0 +1,299 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { BotState } from '../bot/state.mjs';
+import { Editor } from '../bot/editor.mjs';
+import { Portfolio } from '../bot/portfolio.mjs';
+import { week } from '../bot/visitors.mjs';
+import { pollBatch } from '../bot/poll.mjs';
+import { ServiceError } from '../bot/transport.mjs';
+
+const invite = '/start portfolio';
+const owner = 77;
+const guest = 101;
+const other = 102;
+const signal = new AbortController().signal;
+const quote = 'В этом году музей откроется первого июля.';
+
+function fixture(t) {
+  const root = mkdtempSync(join(tmpdir(),'researcher-guests-'));
+  const directory = join(root,'guests');
+  const sent = [], documents = [], calls = [], menus = [];
+  let id = 1000, now = Date.parse('2026-01-02T09:05:00Z'), p;
+  const tg = {
+    async setCommands(to,commands) { menus.push({to,commands}); },
+    async send(to,body,buttons) { sent.push({to,body,buttons,id:++id}); return {message_id:id}; },
+    async prompt(to,body) { return this.send(to,body); },
+    async ack() {},
+    async download() { return Buffer.from('voice'); },
+    async document(to,body) { documents.push({to,body}); }
+  };
+  const ds = {
+    async asr() { return 'Озвученный вопрос'; },
+    async search() { return [{url:'https://example.org/',title:'Сайт',content:quote}]; },
+    async reason(task,input) {
+      calls.push(input);
+      if (task.includes('план проверки')) return { question:input.query, queries:['открытие'] };
+      if (task.includes('веб-проверки')) return { answer:input.query };
+      if (task.includes('notes')) return { notes:['Проверено'] };
+      return { summary:input.question, claims:[{id:1,quote,claim:'Дата'}],gaps:[] };
+    }
+  };
+  function restart() {
+    p?.state.db.close();
+    const state = new BotState(join(root,'owner.sqlite'),Buffer.alloc(32,44),() => now);
+    if (!state.get('owner')) state.set('owner',owner);
+    const editor = new Editor({state,tg,ds});
+    p = new Portfolio({editor,directory,username:'TestBot',guestTelegram:() => tg});
+    return p;
+  }
+  restart();
+  t.after(() => { p.state.db.close(); rmSync(root,{recursive:true,force:true}); });
+  const from = id => ({id, first_name:'Guest ' + id});
+  const message = (who,text,extra={}) => ({update_id:++id, message:{
+    from:from(who), chat:{id:who,type:'private'}, message_id:id,text,...extra
+  }});
+  const command = (...args) => p.accept(message(...args));
+  const click = (who,data) => p.accept({update_id:++id,callback_query:{data,id:String(id),
+    from:from(who), message:{message_id:id, chat:{id:who,type:'private'}}}});
+  const work = () => p.next('work',signal);
+  const deliver = () => p.next('delivery',signal);
+  return { p,tg,ds,sent,documents,calls,menus,restart,command,click,work,deliver,message,
+    join:async who => { p.setEnabled(true); await command(who,invite); },
+    advance:ms => { now += ms; } };
+}
+
+test('Вход доступен только человеку по ссылке в личном чате после привязки и открытия',async t => {
+  const {p,command,click,menus,sent} = fixture(t);
+  await command(guest,invite);
+  assert.equal(p.visitors.byChat(guest),undefined);
+  await command(owner,'/open');
+  await p.syncMenu();
+  await command(guest,'/start');
+  await command(guest,'/start portfolio extra');
+  await command(guest,invite,{from:{id:guest,is_bot:true}});
+  await command(guest,invite,{chat:{id:guest,type:'group'}});
+  await command(guest,invite,{from:{id:other}});
+  await click(guest,'admin:open');
+  assert.equal(p.visitors.byChat(guest),undefined);
+  assert.equal(p.url,'https://t.me/TestBot?start=portfolio');
+  await command(guest,invite);
+  assert.ok(menus[0].commands.some(c => c.command === 'stats'));
+  assert.ok(menus[1].commands.every(c => c.command !== 'stats'));
+  assert.match(sent.at(-1).body,/2026-01-09 09:05 UTC/);
+  assert.equal(sent.at(-1).buttons.flat().length,4);
+  await click(guest,'admin:close');
+  await command(guest,'/close');
+  assert.equal(p.visitors.enabled,true);
+  await command(owner,invite);
+  assert.match(sent.at(-1).body,/TestBot\?start=portfolio/);
+  assert.equal(p.visitors.byChat(owner),undefined);
+  p.state.set('owner',null);
+  await command(other,invite);
+  assert.equal(p.visitors.byChat(other),undefined);
+});
+
+test('Однократные 168 часов независимо от повторного старта, очистки истории и перезапуска',async t => {
+  const f = fixture(t);
+  await f.join(guest);
+  const row = f.p.visitors.byChat(guest);
+  f.advance(86400_000);
+  await f.join(other);
+  await f.command(guest,'/forget ПОДТВЕРЖДАЮ');
+  const p = f.restart();
+  await f.command(guest,invite);
+  assert.equal(p.visitors.byChat(guest).until_ms,row.until_ms);
+  f.advance(week - 86400_000 - 1);
+  await f.command(guest,'/watch Архив');
+  await f.work();
+  assert.ok(existsSync(p.filename(row)));
+  f.advance(1);
+  const n = f.sent.length;
+  await f.deliver();
+  await f.work();
+  assert.equal(f.sent.length,n);
+  p.maintain();
+  assert.ok(!existsSync(p.filename(row)));
+  await f.command(guest,invite);
+  assert.match(f.sent.at(-1).body,/истекли/);
+  assert.equal(p.visitors.status(p.visitors.byChat(other)),'active');
+  assert.equal(p.visitors.byChat(guest).until_ms,row.until_ms);
+  assert.equal(p.visitors.identity(row).key,undefined);
+});
+
+test('Два гостя и владелец видят только свои задания, ответы, кнопки и файлы',async t => {
+  const f = fixture(t);
+  await f.join(guest);
+  await f.join(other);
+  await f.command(owner,'/chat Автор');
+  await f.command(guest,'/research Архив первого');
+  const a = f.sent.at(-1).buttons[0][0].callback_data;
+  await f.click(other,a);
+  assert.match(f.sent.at(-1).body,/недоступно/);
+  await f.command(other,'/stop ' + a.split(':')[1].slice(0,6));
+  assert.match(f.sent.at(-1).body,/номер/);
+  await f.command(other,'/chat Вопрос второго');
+  await f.work(); await f.work(); await f.deliver(); await f.deliver();
+  const report = f.sent.find(m => m.to === guest && m.body.includes('Архив первого'));
+  assert.ok(report);
+  const file = report.buttons[1][0].callback_data;
+  for (const id of [owner,other]) {
+    await f.click(id,file);
+    assert.match(f.sent.at(-1).body,/недоступно/);
+  }
+  await f.click(guest,file);
+  assert.equal(f.documents.length,1);
+  assert.equal(f.documents[0].to,guest);
+  assert.ok(f.documents[0].body.includes(quote));
+  assert.equal(f.sent.filter(m => m.to !== guest).some(m=>m.body.includes('Архив первого')),false);
+  assert.equal(f.sent.filter(m => m.to !== other).some(m=>m.body.includes('Вопрос второго')),false);
+  await f.command(guest,'/forget ПОДТВЕРЖДАЮ');
+  await f.command(other,'/history');
+  assert.match(f.sent.at(-1).body,/Вопрос второго/);
+  assert.equal(f.p.state.recent().length,1);
+  await f.command(owner,'/forget ПОДТВЕРЖДАЮ');
+  assert.equal(f.p.state.recent().length,0);
+  assert.ok(f.p.visitors.enabled);
+  await f.command(other,'/history');
+  assert.match(f.sent.at(-1).body,/Вопрос второго/);
+});
+
+test('Учёт запросов устойчив к повторам Telegram, голосу и тикам наблюдения. В статистике нет содержания',async t => {
+  const f = fixture(t);
+  await f.join(guest);
+  await f.click(guest,'ask:watch');
+  const update = f.message(guest,undefined,{voice:{file_id:'audio',duration:2},reply_to_message:{message_id:f.sent.at(-1).id}});
+  f.tg.poll = async () => [update];
+  await pollBatch(f.p,signal);
+  const p = f.restart();
+  await pollBatch(p,signal);
+  await f.work(); await f.deliver();
+  assert.equal(f.calls[0].query,'Озвученный вопрос');
+  f.advance(1800_000);
+  await f.work(); await f.deliver();
+  await f.command(owner,'/stats');
+  const summary = f.sent.at(-1);
+  assert.equal(summary.to,owner);
+  assert.match(summary.body,/Всего гостей · 1/);
+  assert.match(summary.body,/Запросов · 1/);
+  assert.match(summary.body,/Мониторинг · 1/);
+  assert.match(summary.body,/голосовых за всё время · 1/);
+  assert.doesNotMatch(summary.body,/Озвученный вопрос/);
+  await f.command(owner,'/guests');
+  await f.click(owner,f.sent.at(-1).buttons[0][0].callback_data);
+  assert.match(f.sent.at(-1).body,/Мониторинг · 1/);
+  await f.click(owner,f.sent.at(-1).buttons[0][0].callback_data);
+  await f.command(guest,invite);
+  assert.match(f.sent.at(-1).body,/отозван/);
+  f.advance(1800_000);
+  const n = f.calls.length;
+  await f.work();
+  assert.equal(f.calls.length,n);
+});
+
+test('Отзыв или истечение срока во время ASR не выпускает ответ и не вызывает поиск',async t => {
+  for (const revoke of [true,false]) {
+    const f = fixture(t);
+    await f.join(guest);
+    let release;
+    const pending = new Promise(resolve => {
+      f.ds.asr = async () => new Promise(done => { release = done; resolve(); });
+    });
+    await f.command(guest,undefined,{voice:{file_id:'audio',duration:2}});
+    const run = f.work();
+    await pending;
+    if (revoke) await f.command(owner,'/revoke 1');
+    else f.advance(week);
+    release('Вопрос');
+    await run;
+    await f.deliver();
+    f.p.maintain();
+    assert.equal(f.calls.length,0);
+    assert.ok(!existsSync(f.p.filename(f.p.visitors.byChat(guest))));
+  }
+});
+
+test('Пауза закрывает вход и останавливает доставку, снятие паузы не продлевает срок',async t => {
+  const f = fixture(t);
+  await f.join(guest);
+  const until = f.p.visitors.byChat(guest).until_ms;
+  await f.command(guest,'/chat Стоит в очереди');
+  await f.work();
+  await f.command(owner,'/close');
+  const p = f.restart();
+  await f.command(other,invite);
+  assert.equal(p.visitors.byChat(other),undefined);
+  const n = f.sent.length;
+  await f.deliver();
+  assert.equal(f.sent.length,n);
+  f.advance(60_000);
+  await f.command(owner,'/open');
+  await f.deliver();
+  assert.equal(f.sent.at(-1).to,guest);
+  assert.match(f.sent.at(-1).body,/Стоит в очереди/);
+  assert.equal(p.visitors.byChat(guest).until_ms,until);
+});
+
+test('Антиспам ограничивает только частоту гостя, новый интервал доступен сразу',async t => {
+  const f = fixture(t);
+  await f.join(guest);
+  for (let i=0;i<12;i++) await f.command(guest,'/chat Проверка');
+  assert.equal(f.p.visitors.list(0)[0].total,7);
+  assert.match(f.sent.at(-1).body,/10 секунд/);
+  await f.command(owner,'/stats');
+  assert.equal(f.sent.at(-1).to,owner);
+  f.advance(10_000);
+  await f.command(guest,'/chat Проверка');
+  assert.equal(f.p.visitors.list(0)[0].total,8);
+});
+
+test('Отказ Telegram у гостя не блокирует команду владельца в той же пачке',async t => {
+  const f = fixture(t);
+  await f.join(guest);
+  const send = f.tg.send;
+  f.tg.send = (id,...args) => {
+    if (id === guest) throw new ServiceError('Telegram',429,false,60_000);
+    return send(id,...args);
+  };
+  const batch = [f.message(guest,'/chat Запрос'), f.message(owner,'/close')];
+  f.tg.poll = async () => batch;
+  await pollBatch(f.p,signal);
+  assert.equal(f.p.visitors.enabled,false);
+  assert.equal(f.p.visitors.list(0)[0].total,1);
+  assert.equal(f.p.state.get('offset').next,batch[1].update_id + 1);
+});
+
+test('Проверка ссылок работает и для голоса, ошибки не попадают в личный чат владельца',async t => {
+  const f = fixture(t);
+  await f.join(guest);
+  f.ds.asr = async () => 'https://example.org/ '.repeat(11);
+  await f.command(guest,undefined,{voice:{file_id:'audio',duration:5}});
+  await f.work(); await f.deliver();
+  assert.equal(f.calls.length,0);
+  assert.match(f.sent.at(-1).body,/10 ссылок/);
+  assert.equal(f.sent.at(-1).to,guest);
+});
+
+test('Пауза прерывает гостевую работу, не затрагивая запросы владельца',async t => {
+  const f = fixture(t);
+  await f.join(guest);
+  let release;
+  const active = new Promise(resolve => {
+    f.ds.search = async () => new Promise(done => { release = done; resolve(); });
+  });
+  await f.command(guest,'/check Проверить');
+  const running = f.work();
+  await active;
+  await f.command(owner,'/close');
+  release([]);
+  await running;
+  await f.command(owner,'/chat Вопрос владельца');
+  await f.p.editor.work(signal);
+  await f.p.editor.deliver();
+  assert.equal(f.sent.at(-1).to,owner);
+  assert.match(f.sent.at(-1).body,/Вопрос владельца/);
+  assert.equal(f.p.live.size,0);
+  assert.equal(f.p.state.recent().length,1);
+});

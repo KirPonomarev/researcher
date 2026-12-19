@@ -7,6 +7,7 @@ import { BotState } from './state.mjs';
 import { telegram, deepseek, ServiceError } from './transport.mjs';
 import { Editor } from './editor.mjs';
 import { run } from './poll.mjs';
+import { Portfolio } from './portfolio.mjs';
 
 process.umask(0o077);
 const root = join(homedir(), 'researcher-bot');
@@ -61,11 +62,14 @@ async function main() {
   const state = new BotState(file, Buffer.from(cfg.dbKey,'hex'));
   try {
     const tg = telegram(cfg.token);
-    if ((await tg.me()).id !== cfg.bot || (await tg.webhook()).url) fail('Неверный бот или активный webhook.');
+    const me = await tg.me();
+    if (me.id !== cfg.bot || (await tg.webhook()).url) fail('Неверный бот или активный webhook.');
     const editor = new Editor({ state, tg, ds:deepseek(cfg.key), pairingHash:cfg.pairingHash,
       channel:cfg.channel, ffmpeg:join(root,'bin/ffmpeg') });
+    const portfolio = new Portfolio({ editor, directory:join(root,'state/guests'), username:me.username,
+      guestTelegram:signal => telegram(cfg.token,fetch,signal) });
     console.log('Ресерчер · обработчик запущен');
-    await run(editor, stop.signal);
+    await run(portfolio, stop.signal);
   } finally { state.db.close(); }
 }
 

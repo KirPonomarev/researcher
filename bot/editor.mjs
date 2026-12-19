@@ -15,7 +15,7 @@ const prompts = {
   watch:'За какой темой следить? После ответа я буду проверять её каждые 30 минут до остановки. На каждую проверку расходуется баланс DeepSeek.',
   stop:'Укажите номер задания из /history.'
 };
-const menu = Object.entries({
+export const menu = Object.entries({
   check:'Проверить факт', search:'Найти первоисточники', research:'Разобрать гипотезу и возражения',
   chat:'Задать вопрос без веб-поиска', watch:'Следить за темой каждые 30 минут',
   watches:'Показать активные темы', history:'Открыть последние отчёты', stop:'Остановить задачу по номеру',
@@ -29,6 +29,8 @@ const help = [
   'Для продолжения ответьте на сводку. Текст, аудио и запросы отправляются в DeepSeek. Не передавайте конфиденциальные данные.'
 ].join('\n\n');
 const button = (text, callback_data) => ({ text, callback_data });
+const choices = [[button('Проверить факт','ask:check'),button('Исследовать','ask:research')],
+  [button('Найти источники','ask:search'),button('Следить за темой','ask:watch')]];
 const context = report => report && ({ question:report.question, summary:report.summary, claims:report.claims });
 const messageKey = (room, message) => 'reply/' + sha(room + '/' + message);
 const link = (id, version) => id + ':' + version;
@@ -40,8 +42,13 @@ const rows = (id, version, watching) => {
 };
 
 export class Editor {
-  constructor({ state, tg, ds, pairingHash, channel, ffmpeg }) {
-    Object.assign(this, { state, tg, ds, pairingHash, channel, ffmpeg });
+  constructor({ state, tg, ds, pairingHash, channel, ffmpeg, guest }) {
+    Object.assign(this, { state, tg, ds, pairingHash, channel, ffmpeg, guest });
+  }
+
+  async ask(owner, cmd) {
+    const asked = await this.tg.prompt(owner, prompts[cmd]);
+    this.state.set(messageKey(owner, asked.message_id), { prompt:cmd, until:this.state.clock() + 15 * 60_000 });
   }
 
   async accept(update) {
@@ -54,6 +61,7 @@ export class Editor {
     const personal = chat.type === 'private' && chat.id === (cb ?? message).from?.id && Number.isSafeInteger(chat.id);
     const text = message.text?.trim() ?? '';
     if (!owner) {
+      if (this.guest) return;
       if (!cb && personal && /^\/start [a-f0-9]{48}$/.test(text) && sha(text.slice(7)) === this.pairingHash) {
         s.set('owner', chat.id);
         await this.tg.setCommands(chat.id, menu).catch(() => console.warn('Telegram · меню недоступно'));
@@ -67,6 +75,8 @@ export class Editor {
     const send = (body, buttons) => this.tg.send(owner, body, buttons);
     if (cb) {
       await this.tg.ack(cb.id).catch(() => {});
+      const ask = /^ask:(check|research|search|watch)$/.exec(cb.data);
+      if (ask) return this.ask(owner,ask[1]);
       const match = /^(report|deep|challenge|watch|cancel|retry|redeliver):([a-f0-9]{20}):(\d{1,9})$/.exec(cb.data);
       if (!match) return;
       const [, action, id, revision] = match;
@@ -93,11 +103,17 @@ export class Editor {
     if (!parts && prev?.prompt && s.clock() > prev.until) return send('Выберите команду в меню ещё раз.');
     if (personal && Object.hasOwn(prompts,cmd) && !query && !message.voice) {
       // Bind the mode to a reply, never to the next unrelated message.
-      const asked = await this.tg.prompt(owner, prompts[cmd]);
-      s.set(messageKey(owner, asked.message_id), { prompt:cmd, until:s.clock() + 15 * 60_000 });
-      return;
+      return this.ask(owner,cmd);
     }
-    if (cmd === 'start' || cmd === 'help') return send(help);
+    if (cmd === 'start' && this.guest) {
+      await this.tg.setCommands(owner,menu).catch(() => console.warn('Telegram · меню гостя недоступно'));
+      return send(['Ресерчер', 'Редакционная исследовательская система', '',
+        'Задайте вопрос текстом или голосом. Я найду источники, сопоставлю факты и отмечу, что пока не удалось проверить.',
+        '', 'Доступ на 7 дней, до ' + this.guest.deadline + '.',
+        'Запросы и аудио обрабатывает DeepSeek. Не отправляйте конфиденциальные данные.',
+        'Владелец видит имя и статистику использования. Удалить историю на сервере можно через /forget.'].join('\n'),choices);
+    }
+    if (cmd === 'start' || cmd === 'help') return send(help + (this.guest ? '\n\nДоступ до ' + this.guest.deadline : ''),choices);
     if (cmd === 'forget') {
       if (query !== 'ПОДТВЕРЖДАЮ') return send('Удалить задания, подписки и отчёты с VPS? Отправьте /forget ПОДТВЕРЖДАЮ. В Telegram сообщения сохранятся.');
       this.active?.controller.abort();
@@ -136,9 +152,15 @@ export class Editor {
   }
 
   async enqueue(id, task) {
-    if (this.state.job(id)) return;
+    const existing = this.state.job(id);
+    if (existing) {
+      this.guest?.record(id,existing.spec,existing.created);
+      return;
+    }
+    if (this.guest && !this.guest.allowed()) return;
     const spec = { version:1, profile:'open', ...task, interval:task.kind === 'watch' ? 1800000 : 0 };
     this.state.create(id, spec);
+    this.guest?.record(id,spec,this.state.clock());
     await this.tg.send(this.state.get('owner'), '№ ' + id.slice(0,6) + ' · ' + commands[task.kind] +
       (task.kind === 'watch' ? ' · каждые 30 минут до остановки' : ' · принято'),
       [[button('Остановить', 'cancel:' + link(id,0))]]);
@@ -172,7 +194,11 @@ export class Editor {
       if (spec.version !== 1 || spec.profile !== 'open' || !Object.hasOwn(commands, spec.kind)) {
         throw new ServiceError('Задание', 'профиль недоступен', true);
       }
-      const memo = this.state.checkpoint(job, signal);
+      const checkpoint = this.state.checkpoint(job, signal);
+      const memo = (name,run) => {
+        if (this.guest && !this.guest.allowed()) controller.abort();
+        return checkpoint(name,run);
+      };
       let query = spec.query;
       if (spec.voice) {
         const audio = await this.tg.download(spec.voice.file, signal);
@@ -182,9 +208,15 @@ export class Editor {
         }
         query = parts.join(' ');
       }
+      // Check the final text as well as incoming messages. A voice transcript
+      // or a follow-up based on a report may also include arbitrary URLs.
+      if (this.guest && (query.match(/https?:\/\//ig)?.length ?? 0) > 10) {
+        throw new ServiceError('Запрос', 'разделите подборку на сообщения до 10 ссылок', true);
+      }
       const watch = spec.kind === 'watch';
       const report = await research({ query, kind:spec.kind, prior:spec.prior, previous:job.result, ds:this.ds,
         signal, memo, day:new Date(this.state.clock()).toISOString().slice(0,10) });
+      if (this.guest && !this.guest.allowed()) controller.abort();
       signal.throwIfAborted();
       const quiet = watch && job.result && !report.changed;
       const result = quiet ? { ...job.result, signature:report.signature } : report;

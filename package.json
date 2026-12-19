@@ -10,7 +10,7 @@
     "newsroom": "npm run build && node scripts/serve.mjs --research --desk",
     "demo:newsroom": "node scripts/demo-newsroom.mjs",
     "bot": "node bot/main.mjs",
-    "test:bot": "node --test test/bot.test.js",
+    "test:bot": "node --test test/bot.test.js test/portfolio.test.js test/expenses.test.js",
     "evaluate": "node scripts/evaluate.mjs",
     "demo:check": "node scripts/demo-check.mjs",
     "test:ui": "npm run build && node scripts/ui-check.mjs",

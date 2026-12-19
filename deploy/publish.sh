@@ -10,7 +10,7 @@ ssh=(ssh -T -o BatchMode=yes -o ConnectTimeout=10 "$host")
 "${ssh[@]}" 'set -e; test -x ~/researcher-bot/bin/node; test -x ~/researcher-bot/bin/ffmpeg; umask 077; mkdir ~/researcher-bot/releases/'"$release"
 export COPYFILE_DISABLE=1
 tar --format=ustar -cf - bot/*.mjs scripts/sqlite.mjs scripts/workspace-primitives.mjs research-core/desk/queue.mjs \
-    research-core/protocol.mjs deploy/researcher-bot.service test/bot.test.js |
+    research-core/protocol.mjs deploy/researcher-bot.service test/bot.test.js test/portfolio.test.js test/expenses.test.js |
   "${ssh[@]}" "set -e; umask 077; cd ~/researcher-bot/releases/$release; tar --no-same-owner -xf -"
 "${ssh[@]}" "set -e; cd ~/researcher-bot/releases/$release; sh -s" <<'REMOTE'
 set -eu
@@ -18,7 +18,7 @@ umask 077
 root="$HOME/researcher-bot"
 test -f bot/main.mjs
 "$root/bin/node" --check bot/main.mjs
-RESEARCHER_FFMPEG="$root/bin/ffmpeg" "$root/bin/node" --test test/bot.test.js
+RESEARCHER_FFMPEG="$root/bin/ffmpeg" "$root/bin/node" --test test/bot.test.js test/portfolio.test.js test/expenses.test.js
 mkdir -p "$HOME/.config/systemd/user"
 unit="$HOME/.config/systemd/user/researcher-bot.service"
 if test -f "$unit" && ! grep -Fq 'ExecStart=%h/researcher-bot/bin/node ' "$unit"; then

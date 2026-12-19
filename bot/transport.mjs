@@ -46,8 +46,9 @@ async function request(fetcher, service, url, body, { key, signal, timeout, bina
   }
 }
 
-export function telegram(token, fetcher = fetch) {
+export function telegram(token, fetcher = fetch, session) {
   const call = async (method, body = {}, signal) => {
+    if (session) signal = signal ? AbortSignal.any([signal,session]) : session;
     const data = await request(fetcher, 'Telegram', 'https://api.telegram.org/bot' + token + '/' + method, body,
       { signal, delivery:['sendMessage','sendDocument'].includes(method) });
     if (data?.ok !== true) throw new ServiceError('Telegram', 'неверный ответ', true);
