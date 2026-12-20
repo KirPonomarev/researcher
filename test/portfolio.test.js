@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { BotState } from '../bot/state.mjs';
 import { Editor } from '../bot/editor.mjs';
 import { Portfolio } from '../bot/portfolio.mjs';
-import { week } from '../bot/visitors.mjs';
+import { guestDuration } from '../bot/visitors.mjs';
 import { pollBatch } from '../bot/poll.mjs';
 import { ServiceError } from '../bot/transport.mjs';
 
@@ -102,9 +102,9 @@ test('Гостевой /restart показывает прежнее привет
   assert.equal(p.visitors.byChat(guest).until_ms,until);
   assert.equal(p.visitors.list(0)[0].total,0);
   assert.equal(calls.length,0);
-  advance(week);
+  advance(guestDuration);
   await command(guest,'/restart');
-  assert.match(sent.at(-1).body,/истекли/);
+  assert.match(sent.at(-1).body,/Срок гостевого доступа истёк/);
 });
 
 test('Обычный старт из поиска открывает личный чат после привязки и открытия доступа',async t => {
@@ -133,7 +133,7 @@ test('Обычный старт из поиска открывает личны�
   assert.equal(p.visitors.list(0)[0].total,0);
   assert.ok(menus[0].commands.some(c => c.command === 'stats'));
   assert.ok(menus[1].commands.every(c => c.command !== 'stats'));
-  assert.match(sent.at(-1).body,/2026-01-09 09:05 UTC/);
+  assert.match(sent.at(-1).body,/2026-02-01 09:05 UTC/);
   assert.equal(sent.at(-1).buttons,undefined);
   assert.match(sent.at(-1).body,/5, 10, 15 или 30/);
   const guestIntro = sent.at(-1).body;
@@ -147,6 +147,7 @@ test('Обычный старт из поиска открывает личны�
   assert.equal(sent.at(-1).buttons,undefined);
   assert.equal(guestIntro.split('\n\nДоступ до ')[0],sent.at(-1).body);
   await command(owner,'/portfolio');
+  assert.match(sent.at(-1).body,/Доступ на 30 дней с первого входа/);
   assert.match(sent.at(-1).body,/@TestBot\nhttps:\/\/t.me\/TestBot\n/);
   assert.doesNotMatch(sent.at(-1).body,/\?start=/);
   assert.equal(p.visitors.byChat(owner),undefined);
@@ -209,7 +210,55 @@ test('Пауза, группы и служебные обновления не �
   assert.equal(f.calls.length,0);
 });
 
-test('Однократные 168 часов независимо от повторного старта, очистки истории и перезапуска',async t => {
+test('Переход с 7 на 30 дней продлевает только действующий стандартный доступ и сохраняет профиль',async t => {
+  const f = fixture(t);
+  const day = 86_400_000;
+  const v = f.p.visitors;
+  const expired = 103, retired = 104, custom = 105;
+  await f.join(expired);
+  f.advance(5 * day);
+  for (const id of [guest,other,retired,custom]) await f.join(id);
+  const row = v.byChat(guest);
+  const profile = v.identity(row);
+  f.p.state.write('UPDATE visitors SET until_ms=since+?',7 * day);
+  f.p.state.write('UPDATE visitors SET retired=1 WHERE id=?',v.byChat(retired).id);
+  f.p.state.write('UPDATE visitors SET until_ms=since+? WHERE id=?',14 * day,v.byChat(custom).id);
+  v.revoke(v.byChat(other).id);
+  f.advance(2 * day);
+  for (let i=0; i<2; i++) {
+    const updated = f.restart().visitors;
+    const current = updated.byChat(guest);
+    assert.equal(current.since,row.since);
+    assert.equal(current.until_ms,row.since + 30 * day);
+    assert.deepEqual(updated.identity(current),profile);
+    for (const id of [other,retired,expired,custom]) {
+      const unchanged = updated.byChat(id);
+      assert.equal(unchanged.until_ms-unchanged.since,(id===custom ? 14 : 7) * day);
+    }
+    assert.equal(updated.status(updated.byChat(other)),'revoked');
+    assert.equal(updated.status(updated.byChat(expired)),'expired');
+    f.advance(day);
+  }
+});
+
+test('Таймер активной сессии прерывает работу только в конце 30-го дня',async t => {
+  const f = fixture(t);
+  await f.join(guest);
+  const row = f.p.visitors.byChat(guest);
+  t.mock.timers.enable({apis:['setTimeout']});
+  const interrupted = [];
+  const maxDelay = 2_147_483_647;
+  await f.p.session(row,async (editor,abort) => {
+    for (const ms of [1,maxDelay-1,guestDuration-maxDelay-1,1]) {
+      f.advance(ms);
+      t.mock.timers.tick(ms);
+      interrupted.push(abort.aborted);
+    }
+  });
+  assert.deepEqual(interrupted,[false,false,false,true]);
+});
+
+test('Однократные 30 дней независимо от повторного старта, очистки истории и перезапуска',async t => {
   const f = fixture(t);
   await f.join(guest);
   const row = f.p.visitors.byChat(guest);
@@ -219,7 +268,7 @@ test('Однократные 168 часов независимо от повто
   const p = f.restart();
   await f.command(guest,invite);
   assert.equal(p.visitors.byChat(guest).until_ms,row.until_ms);
-  f.advance(week - 86400_000 - 1);
+  f.advance(guestDuration - 86400_000 - 1);
   await f.command(guest,'/watch Архив');
   await f.work();
   assert.ok(existsSync(p.filename(row)));
@@ -231,7 +280,7 @@ test('Однократные 168 часов независимо от повто
   p.maintain();
   assert.ok(!existsSync(p.filename(row)));
   await f.command(guest,invite);
-  assert.match(f.sent.at(-1).body,/истекли/);
+  assert.match(f.sent.at(-1).body,/Срок гостевого доступа истёк/);
   assert.equal(p.visitors.status(p.visitors.byChat(other)),'active');
   assert.equal(p.visitors.byChat(guest).until_ms,row.until_ms);
   assert.equal(p.visitors.identity(row).key,undefined);
@@ -357,7 +406,7 @@ test('Отзыв или истечение срока во время ASR не �
     const run = f.work();
     await pending;
     if (revoke) await f.command(owner,'/revoke 1');
-    else f.advance(week);
+    else f.advance(guestDuration);
     release('Вопрос');
     await run;
     await f.deliver();

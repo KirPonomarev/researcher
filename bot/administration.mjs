@@ -1,5 +1,5 @@
 import { menu } from './editor.mjs';
-import { stamp } from './visitors.mjs';
+import { guestDays, stamp } from './visitors.mjs';
 
 export const ownerMenu = [...menu,
   { command:'portfolio',description:'Имя бота и управление доступом' },
@@ -47,7 +47,7 @@ export async function administer(portfolio, action) {
   } else if (['portfolio','open','close'].includes(cmd)) {
     if (cmd !== 'portfolio') portfolio.setEnabled(cmd === 'open');
     await send([v.enabled ? 'Гостевой доступ открыт' : 'Гостевой доступ приостановлен','@'+username,url,'',
-      'Любой человек может найти бота в Telegram и нажать «Начать». Доступ на 7 дней с первого входа.',
+      `Любой человек может найти бота в Telegram и нажать «Начать». Доступ на ${guestDays} дней с первого входа.`,
       'Запросы гостей расходуют ваш баланс DeepSeek.',
       'Пауза останавливает гостевые проверки и выдачу результатов. Срок продолжает идти.'].join('\n'),
       [[v.enabled ? key('Приостановить доступ','close') : key('Открыть доступ','open')],home.slice(0,2)]);

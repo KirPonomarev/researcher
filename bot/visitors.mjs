@@ -1,7 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import { sha } from '../scripts/workspace-primitives.mjs';
 
-export const week = 7 * 86400_000;
+const dayMs = 86_400_000;
+export const guestDays = 30;
+export const guestDuration = guestDays * dayMs;
+const previousDuration = 7 * dayMs;
 const day = at => new Date(at).toISOString().slice(0,10);
 export const stamp = at => new Date(at).toISOString().slice(0,16).replace('T',' ') + ' UTC';
 const modes = { auto:'Без команды', check:'Фактчекинг', search:'Поиск', deep:'Исследования',
@@ -25,6 +28,10 @@ export class Visitors {
         visitor INTEGER NOT NULL REFERENCES visitors(id), job TEXT NOT NULL, day TEXT NOT NULL,
         kind TEXT NOT NULL, voice INTEGER NOT NULL, PRIMARY KEY(visitor,job));
       CREATE INDEX IF NOT EXISTS requests_day ON requests(day);`);
+    // Extend only live, standard seven-day grants, once, from the original start.
+    state.write(`UPDATE visitors SET until_ms=since+?
+      WHERE retired=0 AND revoked IS NULL AND until_ms=since+? AND until_ms>?`,
+      guestDuration,previousDuration,this.now());
     if (!state.get('directory-salt')) state.set('directory-salt',randomBytes(32).toString('hex'));
     this.salt = state.get('directory-salt');
   }
@@ -49,7 +56,7 @@ export class Visitors {
       if (!this.enabled || !this.state.get('owner') || this.state.get('owner') === from.id) return;
       const tag = this.tag(from.id);
       const now = this.now();
-      this.state.write('INSERT INTO visitors(tag,since,until_ms,last_seen) VALUES(?,?,?,?)',tag,now,now+week,now);
+      this.state.write('INSERT INTO visitors(tag,since,until_ms,last_seen) VALUES(?,?,?,?)',tag,now,now+guestDuration,now);
       const label = from.username ? '@' + from.username : from.first_name || 'Гость';
       this.state.set('visitor/' + tag, { chat:from.id, key:randomBytes(32).toString('hex'),
         label:label.replace(/[\p{C}\s]+/gu,' ').trim().slice(0,40) });

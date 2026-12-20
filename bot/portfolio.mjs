@@ -155,7 +155,7 @@ export class Portfolio {
         this.interrupt(row.id);
         return this.forget(row,id);
       }
-      return this.tg.send(id,({ revoked:'Гостевой доступ отозван.', expired:'Семь дней доступа истекли.' })[v.status(row)]
+      return this.tg.send(id,({ revoked:'Гостевой доступ отозван.', expired:'Срок гостевого доступа истёк.' })[v.status(row)]
         ?? 'Гостевой доступ приостановлен.');
     }
     if (!this.state.get('owner') || v.identity(row).chat !== id) throw new Error('Wrong recipient');
@@ -197,8 +197,18 @@ export class Portfolio {
         record:(job,spec,created) => v.record(row.id,job,spec,created) };
       const editor = new Editor({ state, tg, ds:this.editor.ds, collector:this.editor.collector,
         canCache:this.editor.canCache, ffmpeg:this.editor.ffmpeg, guest });
-      const timer = setTimeout(() => this.interrupt(row.id),Math.max(0,row.until_ms-v.now()));
-      return { editor, controller, timer, uses:0 };
+      const session = { editor, controller, timer:null, uses:0 };
+      // Node converts delays above the signed 32-bit limit to 1 ms.
+      const scheduleExpiry = () => {
+        const delay = Math.min(2_147_483_647,Math.max(0,row.until_ms-v.now()));
+        session.timer = setTimeout(() => {
+          if (controller.signal.aborted) return;
+          if (v.now() >= row.until_ms) this.interrupt(row.id);
+          else scheduleExpiry();
+        },delay);
+      };
+      scheduleExpiry();
+      return session;
     } catch (e) { state.db.close(); throw e; }
   }
 
