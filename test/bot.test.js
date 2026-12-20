@@ -281,6 +281,57 @@ test('Поддельная цитата отклоняется после пов
   assert.doesNotMatch(sent.at(-1).body,/Придуманная/);
 });
 
+test('Код цитаты привязан к документу и точному месту, пропуски нельзя склеить',()=>{
+  const documents=[{id:1,text:sample,url:'https://example.org'},
+    {id:2,text:sample+'\n[…]\n'+updated,url:'https://example.com',digest:'second'}];
+  const verify=fields=>verifyReport({summary:'Ответ',claims:[{claim:'Дата',passage:'D2P2',...fields}],gaps:[]},documents);
+  const [claim]=verify({}).claims;
+  assert.equal(claim.quote,updated);
+  assert.equal(claim.url,documents[1].url);
+  assert.equal(claim.digest,'second');
+  for (const fields of [{id:1},{quote:sample},{quote:sample+' '+updated},
+    {passage:'D2P3'},{passage:'D999P1',id:1,quote:sample}]) {
+    assert.throws(()=>verify(fields),ServiceError);
+  }
+});
+
+test('Арбитр получает нумерованные отрывки, исправляет только по существующим источникам',async t=>{
+  const {bot}=fixture(t);
+  const reason=bot.ds.reason;
+  let attempts=0;
+  bot.ds.reason=async (prompt,input,...rest)=>{
+    if (!input.reviews) return reason(prompt,input,...rest);
+    attempts++;
+    assert.equal(input.documents[0].text,'[D1P1] '+sample);
+    if (attempts===2) assert.deepEqual(input.correction,[{position:1,claim:'Факт'}]);
+    return {summary:'Вывод',claims:[{passage:attempts===1?'D1P2':'D1P1',claim:'Факт'}],gaps:[]};
+  };
+  await bot.accept(message('Выставка'));
+  await bot.work();
+  assert.equal(attempts,2);
+  assert.equal(bot.state.recent()[0].result.claims[0].quote,sample);
+});
+
+test('При неполной сверке остаются оригиналы без непроверенной трактовки и ложной новости',async t=>{
+  const {bot}=fixture(t);
+  const reason=bot.ds.reason;
+  bot.ds.reason=async (prompt,input,...rest)=>{
+    if (!input.reviews) return reason(prompt,input,...rest);
+    return {summary:'Выдуманный вывод',claims:[{passage:'D1P1',claim:'Выдуманное толкование'},
+      {passage:'D1P78',claim:'Выдуманный факт'}],gaps:['Выдуманный пробел'],changed:true,delta:'Выдуманная новость'};
+  };
+  await bot.accept(message('Выставка'));
+  await bot.work();
+  const {result}=bot.state.recent()[0];
+  assert.equal(result.partial,true);
+  assert.equal(result.changed,false);
+  assert.equal(result.claims.length,1);
+  assert.equal(result.claims[0].quote,sample);
+  assert.deepEqual(result.reviews,{});
+  assert.doesNotMatch(formatReport(result,true),/Выдуман/);
+  assert.match(formatReport(result,true),/Вывод отложен/);
+});
+
 test('Слежение хранит версию, не рассылает повторы, учитывает изменение и останавливается по кнопке', async t => {
   const env = fixture(t);
   const { bot, page, sent } = env;

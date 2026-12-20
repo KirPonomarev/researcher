@@ -498,7 +498,7 @@ export class Editor {
       if (report.info) return this.state.finishReading(job,pages(report.info));
       if(output.format || spec.format) report.requestedFile=output.format || spec.format;
       const quiet = watch && job.result && !report.changed;
-      const result = quiet ? { ...job.result, signature:report.signature } : report;
+      const result = quiet ? { ...job.result, signature:report.partial ? job.result.signature : report.signature } : report;
       this.state.finish(job, { result, again:watch,
         reply:quiet ? null : summary(report), note:quiet ? 'Без изменений' : 'Сводка готова' });
     } catch (error) {

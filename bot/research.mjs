@@ -3,6 +3,7 @@ import { ServiceError } from './transport.mjs';
 import { clean, prose, canonical, collection, visualLeads, compareDocuments, pdfDocument } from './sources.mjs';
 import { photoStatus } from './photos.mjs';
 import { asksAboutBot, assistantProfile, aboutStyle, aboutAnswer } from './guide.mjs';
+import { numberPassages, checkCitations } from './passages.mjs';
 
 const strings = value => Array.isArray(value) ? value.map(prose).filter(Boolean) : [];
 const invalid = () => { throw new ServiceError('DeepSeek', 'неподтверждённый формат'); };
@@ -36,13 +37,15 @@ const finalPrompt = 'Ответь на исходный запрос журна�
   'Судить можно только по documents. Ни заметки, ни описания, ни поисковая выдача не являются доказательствами. ' +
   'similar указывает на возможные перепечатки. from — переход по ссылке, он не доказывает первенство. ' +
   'OCR может ошибаться. Отделяй утверждения загруженного документа от их независимой проверки. ' +
-  'Если два источника противоречат друг другу, вынеси обе цитаты в claims и разъясни расхождение в summary. ' +
-  'Каждый фактический вывод в summary должен быть обоснован в claims точной цитатой из text (минимум 12 символов, ' +
-  'на языке источника) и номером id. Не приписывай причины корреляциям. Не пиши ссылки в тексте. ' +
+  'Если два источника противоречат друг другу, укажи оба фрагмента в claims и разъясни расхождение в summary. ' +
+  'Каждый фактический вывод в summary должен иметь основание в claims. В начале каждой строки documents.text стоит код ' +
+  'фрагмента в квадратных скобках. В passage укажи один такой код без скобок, например D2P5 для пятого фрагмента второго документа. ' +
+  'Выбирай только фрагмент, который прямо подтверждает claim. Не переписывай цитату, её подставит программа из оригинала. ' +
+  'Не приписывай причины корреляциям. Не пиши ссылки в тексте. ' +
   'Не включай общие инструкции и нерелевантные цитаты. Если по существу нет доказательств, claims должен быть пустым. ' +
   'Только при наличии previous укажи существенное изменение и delta. Повторы и перефразировки не являются изменениями. ' +
   'В summary дай прямой ответ в 2–4 коротких предложениях. В gaps только нерешённые вопросы без повторения summary. ' +
-  'Верни {"summary":"вывод","claims":[{"claim":"проверяемый факт","id":1,"quote":"точная цитата"}],' +
+  'Верни {"summary":"вывод","claims":[{"claim":"проверяемый факт","passage":"код фрагмента"}],' +
   '"gaps":["что нужно выяснить"],"changed":false,"delta":""}.';
 const photoPrompt = ' Пользователь прислал снимок. Визуальное сходство не доказывает тождество, авторство или дату. ' +
   'Не путай дату съёмки, наиболее раннюю найденную публикацию и оригинал. Укажи, что именно связывает документ ' +
@@ -50,15 +53,13 @@ const photoPrompt = ' Пользователь прислал снимок. Ви
   'Сведения о способах поиска не доказывают происхождения снимка.';
 
 export function verifyReport(answer, documents) {
+  const {index}=numberPassages(documents);
+  return verifiedAnswer(answer,checkCitations(answer?.claims,documents,index));
+}
+
+function verifiedAnswer(answer,{claims,rejected}) {
   if (!clean(answer?.summary) || !Array.isArray(answer.claims) || !Array.isArray(answer.gaps)) invalid();
-  const claims = answer.claims.map(item => {
-    const doc = documents.find(d => d.id === item?.id);
-    const quote = clean(item?.quote);
-    if (!doc || !clean(item.claim) || quote.length < 12 ||
-        !doc.text.split('\n[…]\n').some(part => clean(part).includes(quote))) invalid();
-    return { claim:prose(item.claim), quote, url:doc.url, title:doc.title, date:doc.date, digest:doc.digest,
-      upload:doc.upload,author:doc.author,via:doc.via };
-  });
+  if (rejected.length) invalid();
   const gaps = strings(answer.gaps);
   if (!claims.length) return { summary:'Не найдено проверяемых цитат. Вывод отложен.', claims, gaps, changed:false, delta:'' };
   return { summary:prose(answer.summary), claims, gaps, changed:answer.changed === true, delta:prose(answer.delta) };
@@ -181,25 +182,41 @@ export async function research({ query, visual, kind, prior, previous, ds, signa
   }
   trace.sources=documents.map(d=>({title:d.title,via:d.via||'Веб-поиск',url:d.url,from:d.from,truncated:d.truncated}));
   trace.similar=context.similar;
-  const args = { ...context, reviews, previous:previous && { summary:previous.summary, claims:previous.claims }, prior,
+  const {numbered,index}=numberPassages(documents);
+  const args = { ...context, documents:numbered, reviews, previous:previous && { summary:previous.summary, claims:previous.claims }, prior,
     goal:direct ? 'Составь краткую сводку по материалам страницы или ленты. При повторной проверке выдели существенные новые факты.' :
       kind === 'challenge' ? 'Проверь сильнейшие возражения к тезису и выводам' :
       wantsScience ? query + '\nСопоставь результаты исследований, дизайн, выборку и ограничения. Отделяй первичные работы от пересказов.' : query };
-  let report;
+  let report, retained=[];
   for (const step of ['verdict','repair']) {
-    const raw = await ask(step, finalPrompt + (photo ? photoPrompt : '') +
-      (step === 'repair' ? ' Исправь цитаты. Удали факты без точного фрагмента.' : ''), args);
-    try { report = verifyReport(raw, documents); break; }
-    catch (error) { if (step === 'repair') throw new ServiceError('DeepSeek', 'проверка цитат', true); }
+    const raw = await ask('passages-v1/'+step, finalPrompt + (photo ? photoPrompt : '') +
+      (step === 'repair' ? ' Исправь цитаты. В correction указаны ранее отклонённые пункты. Подбери действующие коды и пересобери весь ответ, исключая выводы без оснований.' : ''), args);
+    const checked=checkCitations(raw?.claims,documents,index);
+    if (checked.claims.length>retained.length) retained=checked.claims;
+    try {
+      report = verifiedAnswer(raw,checked);
+      if (report.claims.length || !retained.length) break;
+    } catch (error) {
+      if (!(error instanceof ServiceError)) throw error;
+      args.correction=checked.rejected.map(n=>({position:n,claim:prose(raw.claims[n-1]?.claim).slice(0,320)}));
+    }
+    if (step==='repair') {
+      if (!retained.length) throw new ServiceError('DeepSeek','проверка цитат',true);
+      // Discard the whole interpretation, including the delta and reviewer
+      // notes. Only quote the verified source passages from a single draft.
+      report={partial:true,summary:'Часть оснований не удалось проверить. Вывод отложен. В полном отчёте доступны сверенные фрагменты источников.',
+        claims:retained.map(c=>({...c,claim:'Фрагмент источника'})),
+        gaps:['Проверить, достаточно ли этих фрагментов для вывода.'],changed:false,delta:''};
+    }
   }
   if (photo && !report.claims.length) report.summary = 'Данных для уверенного вывода по этому снимку пока нет.';
   const known = new Set(previous?.seen ?? []);
   const fingerprints = report.claims.map(c => sha(c.quote.toLowerCase()));
   const novel = fingerprints.some(key => !known.has(key));
-  const changed = !!previous && novel && (!previous.claims.length || (report.changed && !!report.delta));
+  const changed = !report.partial && !!previous && novel && (!previous.claims.length || (report.changed && !!report.delta));
   signal.throwIfAborted();
   archive?.(documents);
-  return { ...meta, ...report, signature:signature(), reviews, changed, delta:changed ? report.delta : '',
+  return { ...meta, ...report, signature:signature(), reviews:report.partial ? {} : reviews, changed, delta:changed ? report.delta : '',
     seen:[...new Set([...known, ...fingerprints])] };
 }
 
