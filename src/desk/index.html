@@ -24,7 +24,7 @@
         <kbd>⌘ K</kbd>
       </label>
       <div class="rail-scroll">
-        <div id="examples">
+        <div id="examples" hidden>
           <h2>Примеры</h2>
           <button data-example="check"><span data-icon="lab"></span>Волк и экосистема</button>
           <button data-example="watch"><span data-icon="pulse"></span>Северный терминал</button>
@@ -49,7 +49,8 @@
         <main tabindex="-1">
           <div class="reader">
             <div class="context"><span data-icon="send"></span>Симулятор Telegram</div>
-            <form id="compose">
+            <p id="loading" role="status">Загружаю задания…</p>
+            <form id="compose" hidden>
               <h1>Что проверить?</h1>
               <div id="kinds" role="group" aria-label="Задача">
                 <button type="button" data-kind="check">Гипотеза</button>

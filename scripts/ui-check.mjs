@@ -403,8 +403,23 @@ try {
   await task('draft','1');
   assert.equal(await el('#claim-form [name=question]').inputValue(),'Когда открылась переправа?');
   await click('[data-action="close-dialog"]');
+  // Inspect the form while the first response is still in flight, even
+  // on a fast local server. An early voice click used to be discarded.
+  let deskLoading;
+  await page.route('**/api/v1/desk', async route => {
+    try {
+      deskLoading = {
+        status:await el('#loading').isVisible(),
+        voice:await el('#voice').isVisible(),
+        examples:await el('#examples').isVisible()
+      };
+    } finally { await route.continue(); }
+  }, { times:1 });
   await click('a[href="/desk"]');
-  await el('#query').waitFor();
+  await el('[data-kind="check"][aria-pressed=true]').waitFor();
+  assert.deepEqual(deskLoading, { status:true, voice:false, examples:false });
+  assert.equal(await el('#loading').isVisible(),false);
+  assert.ok(await el('#query').inputValue());
   await checkLayout('desk');
   await click('#voice');
   await el('#plan input').waitFor();

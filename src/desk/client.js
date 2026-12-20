@@ -263,7 +263,10 @@ document.addEventListener('click', e => {
   });
 });
 
+// The initial response supplies the examples and sets the default request.
+// Only render() may reveal the form. A failed load is retried by the poller.
 await run(reload);
+$('#loading').hidden = true;
 setInterval(async () => {
   if (!busy && !document.hidden) {
     try { await reload(false); }
