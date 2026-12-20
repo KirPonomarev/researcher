@@ -32,6 +32,7 @@
     ],
     "hypotheses": {
       "sanitary-label": {
+        "aliases": ["Что значит «волк — санитар леса»?", "Волк — санитар леса?"],
         "title": "Определение пользы",
         "design": "definition",
         "alternative": "Меняется состав добычи, хотя состояние экосистемы может не меняться.",
@@ -44,6 +45,7 @@
         "parentId": null
       },
       "wolf-selection": {
+        "aliases": ["Каких лосей волки выбирают чаще?"],
         "title": "Выбор добычи",
         "design": "observation",
         "alternative": "Возраст и тяжесть остеоартроза могут объяснять разные доли гибели.",
@@ -56,6 +58,7 @@
         "parentId": "sanitary-label"
       },
       "herd-health": {
+        "aliases": ["Улучшают ли волки здоровье популяции лосей?"],
         "title": "Здоровье стада",
         "design": "proxy",
         "alternative": "Частота болезни среди погибших может меняться при неизменной частоте среди живых.",
@@ -68,6 +71,7 @@
         "parentId": "sanitary-label"
       },
       "lung-parasite": {
+        "aliases": ["Легче ли волку поймать заражённого лося?"],
         "title": "Уязвимость лося",
         "design": "proxy",
         "alternative": "Различия районов, возраст и охота людей могут объяснять распределение кист.",
@@ -80,6 +84,7 @@
         "parentId": "sanitary-label"
       },
       "wolf-manipulation": {
+        "aliases": ["Может ли эхинококк управлять поведением волка?"],
         "exclusions": ["Йеллоустон", "Toxoplasma", "токсоплазм"],
         "title": "Поведение волка",
         "design": "mechanism",
@@ -93,6 +98,7 @@
         "parentId": "sanitary-label"
       },
       "other-wolf-parasite": {
+        "aliases": ["Что выяснили о волках Йеллоустона?"],
         "title": "Другой паразит",
         "design": "observation",
         "alternative": "Склонность волков к риску могла предшествовать контакту с паразитом.",

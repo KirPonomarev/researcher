@@ -1,13 +1,19 @@
 import { answerQuestion, watchKeywords } from './answer.js';
-import { askView, challenge, deeper, plainReport, report, watchForm } from './ask-view.js';
+import { changeNote, connectHistory, describeResult, queryKey } from './inquiry/history.js';
+import { dossierFor, textReport } from './inquiry/evidence.js';
+import { askView, challenge, deeper, report, strength, watchForm } from './ask-view.js';
 import { api } from './local-client.js';
 import { claimForm } from './workspace-view.js';
 
-// The question and unfinished edits live in this tab only. Opening a document
-// or moving to the lab and back must not submit another review.
+// Only explicit submissions enter history. Navigating to a source, going back
+// or invalidating the index never writes history or starts another review.
 export function questionUI({ root, render, openDialog, download, announce, invalidateOverview, openRun, discover }) {
-  const ui = { draft:'', recent:[], result:null, panel:'' };
+  const ui = { draft:'', result:null, panel:'', full:false, confirm:false, history:null };
   let engine;
+  async function connect(storage,scope,index) {
+    engine = index;
+    ui.history = await connectHistory(storage,scope,announce);
+  }
   const field = () => root.querySelector('#question');
   const panel = () => root.querySelector('#ask-panel');
 
@@ -26,7 +32,14 @@ export function questionUI({ root, render, openDialog, download, announce, inval
   }
 
   function lookup(query) {
-    return { query, ...answerQuestion(engine,query), size:engine.sources().length, count:engine.claims?.().length || 0 };
+    const result = { query, ...answerQuestion(engine,query), size:engine.sources().length, count:engine.claims?.().length || 0 };
+    if (result.claim) {
+      try { result.dossier = dossierFor(engine,query,result.claim); }
+      catch (error) { announce(error.message); }
+    }
+    const previous = ui.history.value.rows.find(r => queryKey(r.query) === queryKey(query));
+    if (!ui.history.value.paused) result.change = changeNote(previous,result);
+    return result;
   }
 
   function adjust(input) {
@@ -40,16 +53,28 @@ export function questionUI({ root, render, openDialog, download, announce, inval
   function ready(focus) {
     const input = field();
     adjust(input);
+    if (ui.full) {
+      root.querySelector('#history-filter')?.focus({preventScroll:true});
+      return;
+    }
     if (ui.panel) paintPanel();
     if (!document.querySelector('dialog[open]') && !ui.result && matchMedia('(pointer:fine)').matches &&
         (focus || document.activeElement === document.body)) input.focus({preventScroll:true});
   }
 
-  function ask(query) {
+  function select(query) {
+    ui.full = ui.confirm = false;
     ui.panel = '';
     ui.draft = query;
     ui.result = query ? lookup(query) : null;
-    if (query) ui.recent = [query,...ui.recent.filter(q => q !== query)].slice(0,3);
+  }
+
+  function ask(query) {
+    select(query);
+    if (query && !ui.history.value.paused) {
+      const row = {query, at:Date.now(), ...describeResult(ui.result)};
+      void ui.history.apply({type:'record',row});
+    }
     render(true);
     (root.querySelector('#answer-title') || field()).focus({preventScroll:true});
   }
@@ -62,7 +87,8 @@ export function questionUI({ root, render, openDialog, download, announce, inval
       control.setAttribute('aria-expanded',String(ui.panel === control.dataset.ask));
     }
     box.hidden = !ui.panel;
-    if (ui.panel === 'report') box.innerHTML = report(result);
+    if (ui.panel === 'report') box.innerHTML = report(result,engine.localWorkspace);
+    else if (ui.panel === 'strength') box.innerHTML = strength(result);
     else if (ui.panel === 'deepen') box.innerHTML = deeper(result,engine);
     else if (ui.panel === 'watch') {
       box.innerHTML = watchForm(result.keywords ?? watchKeywords(engine,result.query),result.intervalMin);
@@ -143,14 +169,48 @@ export function questionUI({ root, render, openDialog, download, announce, inval
     }
   }
 
-  document.addEventListener('click', event => {
+  document.addEventListener('click', async event => {
     const target = event.target.closest('button[data-ask]');
-    if (!target || !field()) return;
+    if (!target || !root.contains(target) || !field()) return;
     const { ask:task, text } = target.dataset;
     const result = ui.result;
     switch (task) {
       case 'clear': ask(''); break;
-      case 'example': ask(text); break;
+      case 'example': case 'recall': ask(text); break;
+      case 'theme': {
+        const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+        document.querySelector('.themes [data-theme="'+next+'"]').click();
+        break;
+      }
+      case 'menu': {
+        const expanded = root.querySelector('.ask-index').classList.toggle('expanded');
+        target.setAttribute('aria-expanded',String(expanded));
+        target.textContent = expanded ? 'Закрыть' : 'Меню';
+        break;
+      }
+      case 'history':
+        ui.full = !ui.full;
+        ui.confirm = false;
+        render(true);
+        break;
+      case 'pause': case 'forget': case 'erase': case 'purge': {
+        const { rows, paused } = ui.history.value;
+        const action = {
+          pause:{ type:'pause', value:!paused },
+          erase:{ type:'clear' },
+          forget:{ type:'forget', query:rows[Number(target.dataset.index)]?.query }
+        }[task];
+        if (action) {
+          target.disabled = true;
+          // Publish the empty/paused state only after the transaction commits.
+          await ui.history.apply(action);
+          if (!target.isConnected) return;
+        }
+        ui.confirm = task === 'purge' && !ui.confirm;
+        render(true);
+        if (ui.confirm) root.querySelector('[data-ask="erase"]').focus();
+        break;
+      }
       case 'claim':
         openDialog(claimForm());
         document.querySelector('#claim-form [name=question]').value = result.query;
@@ -159,7 +219,10 @@ export function questionUI({ root, render, openDialog, download, announce, inval
       case 'discover': discover(result.query); break;
       case 'run': void openRun(result.run).catch(error => announce(error.message)); break;
       case 'retry': result.error = ''; paintPanel(); void review(result); break;
-      case 'save': download('researcher.txt',new Blob([plainReport(result)],{type:'text/plain;charset=utf-8'})); break;
+      case 'json':
+        download('researcher.json',new Blob([JSON.stringify(result.dossier,null,2)],{type:'application/json'}));
+        break;
+      case 'save': download('researcher.txt',new Blob([textReport(result.dossier)],{type:'text/plain;charset=utf-8'})); break;
       case 'print':
         if (window.webkit?.messageHandlers?.printReport) window.webkit.messageHandlers.printReport.postMessage(null);
         else window.print();
@@ -172,9 +235,29 @@ export function questionUI({ root, render, openDialog, download, announce, inval
     if (input) adjust(input);
   });
   root.addEventListener('input', ({target}) => {
+    if (target.id === 'history-filter') {
+      const filter = queryKey(target.value);
+      const rows = [...root.querySelectorAll('.ask-history li')];
+      for (const row of rows) row.hidden = !queryKey(row.querySelector('[data-text]').dataset.text).includes(filter);
+      root.querySelector('.history-none').hidden = rows.some(row=>!row.hidden);
+      return;
+    }
     if (target.id !== 'question') return;
     ui.draft = target.value;
     adjust(target);
+  });
+  document.addEventListener('keydown', event => {
+    if (!field() || event.isComposing || event.altKey || event.metaKey || event.ctrlKey ||
+        document.querySelector('dialog[open]')) return;
+    if (event.key === '/' && !event.target.matches('input,textarea,select,[contenteditable]')) {
+      event.preventDefault();
+      ask('');
+    } else if (event.key === 'Escape') {
+      if (ui.full) { ui.full = ui.confirm = false; render(true); }
+      else if (root.querySelector('.ask-index.expanded')) root.querySelector('.ask-fold').click();
+      else if (ui.panel) { const key = ui.panel; toggle(key); root.querySelector('.ask-actions [data-ask="'+key+'"]')?.focus(); }
+      else if (event.target === field()) field().blur();
+    }
   });
   root.addEventListener('keydown', event => {
     if (event.target.id !== 'question' || event.isComposing || event.shiftKey || event.key !== 'Enter') return;
@@ -191,5 +274,5 @@ export function questionUI({ root, render, openDialog, download, announce, inval
       void watch(event.target,ui.result);
     }
   });
-  return { show, ready };
+  return { connect, select, show, ready };
 }

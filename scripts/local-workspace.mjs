@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, existsSync, readdirSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { prepareSeed } from './seed-corpus.mjs';
+import { join } from 'node:path';
 import { database } from './sqlite.mjs';
 import { ResearchIndex } from '../src/engine.js';
 import { StudyIndex, stances, verdicts } from '../src/study.js';
@@ -42,24 +43,9 @@ export class LocalWorkspace {
   constructor({ directory, corpus, artifacts, workspaceId = corpus.study.id, clock, router, lookup, ports }) {
     this.workspaceId = workspaceId;
     this.directory = directory;
-    this.corpus = structuredClone(corpus);
     this.blobs = join(directory, 'originals');
     mkdirSync(this.blobs, { recursive: true, mode: 0o700 });
-    for (const source of this.corpus.sources) {
-      if (!source.artifact) continue;
-      if (basename(source.artifact) !== source.artifact) throw new Error('Недопустимый путь оригинала.');
-      const bytes = readFileSync(join(artifacts, source.artifact));
-      source.digest = sha(bytes);
-      const derivedPath = join(artifacts, source.artifact.replace(/\.pdf$/, '.pages.json'));
-      if (derivedPath !== join(artifacts, source.artifact) && existsSync(derivedPath)) {
-        const derived = JSON.parse(readFileSync(derivedPath, 'utf8'));
-        if (derived.pdfSha256 !== source.digest || !Array.isArray(derived.pages)) {
-          throw new Error('Извлечённый текст привязан к другой редакции PDF.');
-        }
-        source.pages.push(...derived.pages);
-      }
-      putOriginal(this.blobs, source.digest, bytes);
-    }
+    this.corpus = prepareSeed(corpus, artifacts, (source, bytes) => putOriginal(this.blobs, source.digest, bytes));
     const db = database(join(directory, 'research.sqlite'));
     if (db.selectValue('PRAGMA user_version') > 3) {
       db.close();

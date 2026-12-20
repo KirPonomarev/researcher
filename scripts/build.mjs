@@ -1,3 +1,5 @@
+import { prepareSeed } from './seed-corpus.mjs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { cp, mkdir, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,3 +40,14 @@ await Promise.all([
     join(out, 'vendor/ocr/lang', language + '.traineddata.gz')
   ))
 ]);
+
+// Allowlist the publishable case. Never include a live SQLite database, user
+// exports, operational scripts or bot state in GitHub Pages.
+const wolfCase = JSON.parse(readFileSync(join(root, 'data/wolves.json'), 'utf8'));
+await mkdir(join(out, 'data/artifacts'), { recursive: true });
+const prepared = prepareSeed(wolfCase, join(root, 'data/artifacts'), (source, bytes) => {
+  if (source.artifact !== 'hoy-2022.pdf') throw new Error('Вне списка публичных оригиналов.');
+  writeFileSync(join(out, 'data/artifacts', source.artifact), bytes);
+});
+writeFileSync(join(out, 'data/wolves.json'), JSON.stringify(prepared));
+await cp(join(root, 'data/artifacts/README.md'), join(out, 'data/artifacts/README.md'));

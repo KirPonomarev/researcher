@@ -3,7 +3,7 @@ import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
-import { mkdtempSync, rmSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
@@ -37,7 +37,7 @@ try {
     await page.screenshot({path:join(images,name + '.png')});
   };
   page.setDefaultTimeout(10000);
-  page.on('pageerror', e => failures.push(e.message));
+  page.on('pageerror', e => { failures.push(e.message); console.error(e.stack); });
   page.on('response', r => { if (r.status() >= 400) failures.push(r.status() + ' ' + r.url()); });
   page.on('console', m => { if (m.type()==='error') failures.push(m.text()); });
   page.on('request', req => {
@@ -55,7 +55,7 @@ try {
       if (name.startsWith('ask')) {
         assert.ok(await el('#question').isVisible());
         assert.equal(await el('.sidebar').isVisible(),false);
-        assert.ok(await el('.ask-menu').isVisible());
+        assert.ok(await el(width<=775 ? '.ask-fold' : '.ask-menu').isVisible());
         await page.waitForFunction(() => {
           const field = document.getElementById('question');
           return field.scrollHeight <= field.clientHeight + 1;
@@ -69,14 +69,98 @@ try {
     }
   }
 
+  async function checkInquiry(portable) {
+    await el('#question').waitFor();
+    const question = 'Каких лосей волки выбирают чаще?';
+    const submit = async text => {
+      await el('#question').fill(text);
+      await el('#question').press('Enter');
+      await el('#answer-title').waitFor();
+      assert.ok(!decodeURI(page.url()).includes(text));
+    };
+    if (portable) {
+      assert.equal(new URL(page.url()).searchParams.get('case'),'wolves');
+      assert.equal(await page.locator('#ask-nav [data-view="lab"]').count(),0);
+    }
+    await submit('Что выяснили о волках Йеллоустона?');
+    await submit('Может ли эхинококк управлять поведением волка?');
+    await submit('Легче ли волку поймать заражённого лося?');
+    await submit('Улучшают ли волки здоровье популяции лосей?');
+    await submit(question);
+    assert.equal(await page.locator('#ask-nav [data-ask="recall"]').count(),5);
+    assert.equal(await page.locator('.ask-citations > div').count(),1);
+    assert.equal(await page.locator('.ask-locations button').count(),3);
+    await page.locator('.ask-locations button').nth(1).click();
+    await el('.source-text').waitFor();
+    assert.equal(await el('.source-pager select').inputValue(),'2');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('[data-ask="challenge"]').count(),portable ? 0 : 1);
+    await page.setViewportSize({width:1272,height:734});
+    await el('#view-root').focus();
+    await page.mouse.move(1260,31);
+    await capture(portable?'static-wolves':'reading');
+    await click('[data-ask="strength"]');
+    await el('#ask-panel').filter({hasText:'исчезли'}).waitFor();
+    await click('.ask-actions [data-ask="report"]');
+    assert.equal(await page.locator('.ask-passage').count(),3);
+    const exported = page.waitForEvent('download');
+    await click('[data-ask="json"]');
+    const file = await exported;
+    const packet = JSON.parse(readFileSync(await file.path(),'utf8'));
+    assert.equal(packet.schema,'researcher.dossier/1');
+    assert.equal(packet.assessment.id,'wolf-selection');
+    assert.equal(packet.sources[0].passages.length,3);
+    await click('.ask-citations button');
+    await el('.source-text').waitFor();
+    assert.equal(await el('.source-text').textContent(),packet.sources[0].passages[0].text);
+    if (portable) {
+      const url = await el('.source-footer a').getAttribute('href');
+      assert.equal(new URL(url).pathname,'/data/artifacts/hoy-2022.pdf');
+      assert.equal((await page.request.get(url)).status(),200);
+    }
+    await page.keyboard.press('Escape');
+    await page.reload();
+    await el('.ask-under [data-ask="recall"]').waitFor();
+    if (!portable) await capture('history');
+    assert.equal(await el('.ask-under [data-ask="recall"]').getAttribute('data-text'),question);
+    await click('[data-ask="history"]');
+    await el('#history-filter').fill('лосей волки');
+    assert.equal(await page.locator('.ask-history li:visible').count(),1);
+    await el('#history-filter').fill('');
+    assert.equal(await page.locator('.ask-history li:visible').count(),5);
+    await click('[data-ask="forget"]');
+    await page.locator('.ask-history li').nth(4).waitFor({state:'detached'});
+    assert.equal(await page.locator('.ask-history li').count(),4);
+    await click('[data-ask="pause"]');
+    await el('[data-ask="pause"]').filter({hasText:'Возобновить'}).waitFor();
+    await submit('Запрос в режиме паузы');
+    await page.reload();
+    await click('[data-ask="history"]');
+    assert.equal(await page.locator('.ask-history li').count(),4);
+    assert.ok(!(await el('.ask-history').innerText()).includes('режиме паузы'));
+    await click('[data-ask="pause"]');
+    await el('[data-ask="pause"]').filter({hasText:'Приостановить'}).waitFor();
+    await click('[data-ask="purge"]');
+    await click('[data-ask="erase"]');
+    await el('.ask-history').filter({hasText:'Здесь появятся'}).waitFor();
+    await page.reload();
+    await el('#question').waitFor();
+    assert.equal(await page.locator('[data-ask="recall"]').count(),0);
+    await page.setViewportSize({width:1440,height:990});
+  }
+
   await page.goto(origin);
   await el('#question').waitFor();
   await page.setViewportSize({width:1140,height:780});
+  await page.mouse.move(1100,10);
   await capture('mac-search');
   await checkLayout('ask');
-  await click('button[data-theme="dark"]');
+  await click('.ask-theme');
+  assert.equal(await el('html').getAttribute('data-theme'),'dark');
   await capture('ask-dark');
-  await click('button[data-theme="light"]');
+  await click('.ask-theme');
+  assert.equal(await el('html').getAttribute('data-theme'),'light');
+  await checkInquiry(false);
   await click('[data-ask="example"]');
   assert.match(await el('#answer-title').textContent(),/определения/);
   await click('.ask-citations button');
@@ -266,6 +350,7 @@ try {
   assert.equal(await el('#question').inputValue(),'Когда открылась переправа?');
   await click('.ask-new');
   await page.setViewportSize({width:390,height:850});
+  await click('.ask-fold');
   await click('.ask-menu');
   await el('#quick-query').fill('Волк — санитар леса');
   await el('#quick-items button').filter({hasText:'Перейти к делу'}).waitFor();
@@ -326,6 +411,16 @@ try {
       const [line] = await once(createInterface({input:child.stdout}),'line',{signal:AbortSignal.timeout(15000)});
       origin = line.split(' · ')[1];
       assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
+      if (!empty) {
+        await page.goto(origin);
+        await checkInquiry(true);
+        await el('#question').fill('Волк — санитар леса?');
+        await el('#question').press('Enter');
+        await click('#ask-nav a');
+        await el('#question').waitFor();
+        assert.equal(new URL(page.url()).searchParams.get('case'),'terminal');
+        assert.equal(await page.locator('[data-ask="recall"]').count(),0);
+      }
       await page.goto(origin+'/#search');
       if (empty) {
         await click('.welcome-view [data-action="create-workspace"]');

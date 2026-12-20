@@ -1,3 +1,5 @@
+import { StudyIndex } from './study.js';
+import { caseScope, importKey, scopedImports } from './inquiry/cases.js';
 import initSqlite from '../vendor/sqlite/index.mjs';
 import { ResearchIndex } from './engine.js';
 import { openStorage } from './storage.js';
@@ -47,7 +49,7 @@ const view = () => {
   return Object.hasOwn(views, name) ? name : 'search';
 };
 const today = () => new Date().toISOString().slice(0, 10);
-const workspaceStorageKey = () => localWorkspace ? 'local:' + workspaceId : 'current';
+let scope;
 const workspaceParam = () => new URL(location.href).searchParams.get('workspace');
 const workspaceState = () => ({
   draft: state.draft, draftTitle: state.draftTitle, draftNote: state.draftNote, reports: state.reports
@@ -61,7 +63,7 @@ function announce(message) {
 
 function persist() {
   if (!storage) return;
-  storage.put('workspace', workspaceStorageKey(), workspaceState()).catch(() => {
+  storage.put('workspace', scope, workspaceState()).catch(() => {
     announce('Браузер не смог сохранить изменения. Скачайте досье перед закрытием.');
   });
 }
@@ -76,7 +78,7 @@ const questions = questionUI({
 
 // Keep only stable keys in synchronous browser preferences. Toggling a bookmark
 // must survive immediate navigation and must never overwrite another tab's draft.
-const marksKey = () => 'marks.' + workspaceStorageKey();
+const marksKey = () => 'marks.' + scope;
 function readMarks() {
   try {
     const saved = JSON.parse(preference(marksKey()) || '[]');
@@ -109,6 +111,11 @@ function choose(key,id) {
     key = {claim:'evidence',source:'sources',entity:'entities'}[id.slice(0,split)];
     id = id.slice(split+1);
     if (!key) return;
+    if (key === 'evidence' && !localWorkspace) {
+      const row = engine.claims?.().find(c => c.id === id);
+      if (row) { questions.select(row.question); navigate('ask'); }
+      return;
+    }
     state.asOf = state.kind = '';
     state.localHits = null;
     searchAttempt++;
@@ -387,7 +394,7 @@ async function submitImport(form) {
     };
     const previousRecord = importedFiles.get(source.id);
     if (previousRecord) return;
-    if (storage) await storage.put('imports', source.id, { source, file });
+    if (storage) await storage.put('imports', importKey(scope, source.id), { source, file, scope });
     engine.addSource(source);
     importedFiles.set(source.id, { source, file });
     state.asOf = '';
@@ -926,6 +933,8 @@ async function start() {
       return;
     }
     engine = new ResearchIndex(sqlite, corpus);
+    engine.localWorkspace = localWorkspace;
+    engine.demoCase = corpus.demoCase;
     storage = database;
     if (localWorkspace) {
       claimRows = corpus.claimRows ?? [];
@@ -950,7 +959,18 @@ async function start() {
         window.history.replaceState(null, '', url);
       }
       void loadWorkspaces();
+    } else if (corpus.study) {
+      // Scientific demo: the same schema and editorial decisions, entirely
+      // in the browser. No local server capabilities are advertised.
+      const study = new StudyIndex(engine, corpus.study, corpus.claims, {
+        sources:corpus.sources, links:corpus.sourceRelations
+      });
+      claimRows = study.claims();
+      engine.study = corpus.study;
+      engine.claims = () => claimRows;
     }
+    scope = caseScope(corpus, workspaceId);
+    await questions.connect(storage, scope, engine);
     shell.mount(localWorkspace);
     state.query = corpus.case.defaultQuery;
     state.entity = corpus.case.leadEntity;
@@ -959,11 +979,10 @@ async function start() {
       try {
         const [imports, saved] = await Promise.all([
           localWorkspace ? [] : storage.all('imports'),
-          storage.get('workspace', workspaceStorageKey()).then(record =>
+          storage.get('workspace', scope).then(record =>
             record ?? (workspaceId === 'wolf-moose-evidence' ? storage.get('workspace', 'wolves') : undefined))
         ]);
-        imports.sort((a, b) => a.source.version - b.source.version);
-        for (const item of imports) {
+        for (const item of scopedImports(imports, scope)) {
           engine.addSource(item.source);
           importedFiles.set(item.source.id, item);
         }

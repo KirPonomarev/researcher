@@ -1,6 +1,6 @@
 {
   "name": "researcher",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -16,6 +16,8 @@
     "test:ui": "npm run build && node scripts/ui-check.mjs",
     "test:mac": "node scripts/mac/verify.mjs",
     "mac": "npm run build && node scripts/mac/build.mjs",
+    "verify:demo": "npm run build && node scripts/verify-demo.mjs",
+    "verify": "npm test && npm run evaluate && npm run demo:check && npm run demo:newsroom && node scripts/accept-local.mjs && npm run verify:demo && node scripts/ui-check.mjs",
     "test": "node --test"
   },
   "engines": {

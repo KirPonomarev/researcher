@@ -1,7 +1,7 @@
 name: Test and publish
 on:
   push:
-    branches: [main]
+    branches: [main, codex/scientific-case]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -19,11 +19,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
-      - run: npm test
-      - run: npm run evaluate
-      - run: npm run demo:newsroom
-      - run: npm run build
-      - run: node scripts/ui-check.mjs
+      - run: npm run verify
       - uses: actions/upload-pages-artifact@v4
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:

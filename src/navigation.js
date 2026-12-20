@@ -82,7 +82,7 @@ export function mountShell({ dialog, openDialog, navigate, choose, engine, goToW
     }));
     links.push({title:'Добавить источник', action:'import', symbol:'file'},
       {title:'Как пользоваться',action:'guide',symbol:'help'});
-    if (engine().study) {
+    if (engine().localWorkspace) {
       links.push({title:'Новое дело',action:'create-workspace',symbol:'plus'});
       for (const option of node('#workspace-picker').options) {
         links.push({ title:option.text, subtitle:option.selected ? 'Открытое дело' : 'Перейти к делу',

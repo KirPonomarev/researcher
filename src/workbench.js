@@ -54,7 +54,7 @@ export function setupTheme() {
     const dark = choice === 'dark' || (choice !== 'light' && scheme.matches);
     const theme = dark ? 'dark' : 'light';
     document.documentElement.dataset.theme = theme;
-    document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#242421' : '#fdfdfc');
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#212121' : '#e1e1e1');
     for (const button of buttons) {
       button.setAttribute('aria-pressed', String(button.dataset.theme === theme));
       if (!button.childElementCount) button.innerHTML = icon(button.dataset.theme === 'dark' ? 'moon' : 'sun');

@@ -79,12 +79,13 @@ function sourceMetadata(source) {
   </div>`;
 }
 
-function sourceActions(source, current) {
+function sourceActions(source, current, state) {
   const { id, digest } = source;
   const url = current.url ?? source.url ?? '';
   let artifactURL;
   if (source.artifact && digest) {
-    artifactURL = apiURL('original/' + digest);
+    artifactURL = state.localResearch ? apiURL('original/' + digest)
+      : new URL('../data/artifacts/' + encodeURIComponent(source.artifact), import.meta.url);
     if (current.artifactPage) artifactURL.hash = 'page=' + current.artifactPage;
   }
   return `${artifactURL
@@ -120,7 +121,7 @@ function sourceReader(engine, state, { id, page = 1, snippet }) {
       `<h2>${location}</h2><p class="lead">${esc(current.text).replaceAll('\n', '<br>') || 'На этой странице нет извлекаемого текста.'}</p>`}
     ${current.method === 'ocr' ? '<p class="metadata">Текст распознан автоматически. Сверьте цитату со сканом.</p>' : ''}
     ${source.coverage ? `<section${snippet ? '' : ' class="next-step"'}><h2>Что есть в архиве</h2><p>${esc(source.coverage)}</p></section>` : ''}
-    <div class="toolbar">${sourceActions(source, current)}</div>
+    <div class="toolbar">${sourceActions(source, current, state)}</div>
     ${pages.length ? `<details class="lab-fold"><summary>Другие фрагменты · ${pages.length}</summary>
       <ul class="evidence-list">${pages.map(item => `<li>${sourceLink(item.label, id, item.page)}</li>`).join('')}</ul></details>` : ''}
     ${versionHistory(engine, state, id)}
@@ -313,7 +314,7 @@ export function sourceDialog(engine, state, id, page) {
   ${current.method === 'ocr' ? '<p class="metadata">Текст распознан автоматически. Сверьте цитату со сканом.</p>' : ''}
   <div class="source-text">${esc(current.text) || 'На этой странице нет извлекаемого текста.'}</div>
   <div class="toolbar source-footer">${addCitation(id, page, state)}
-    ${sourceActions(source, current)}
+    ${sourceActions(source, current, state)}
   </div>
   ${versionHistory(engine, state, id)}`;
 }

@@ -54,8 +54,22 @@ function matchClaim(engine, query) {
   const rows = engine.claims?.() ?? [];
   const literal = words(query).join(' ');
   const titleOf = c => engine.study?.hypotheses?.[c.id]?.title;
-  const exact = rows.filter(c => [c.question, c.statement, titleOf(c)].some(v => words(v).join(' ') === literal));
-  if (exact.length) return exact.length === 1 ? exact[0] : null;
+  // Editorial aliases are exact entry points. Never use them as extra terms
+  // for approximate matching: qualifiers and ambiguous hits must still abstain.
+  const exact = rows.filter(c => {
+    const aliases = engine.study?.hypotheses?.[c.id]?.aliases;
+    const fields = [c.question, c.statement, titleOf(c), ...(Array.isArray(aliases) ? aliases : [])];
+    return fields.some(v => typeof v === 'string' && words(v).join(' ') === literal);
+  });
+  if (exact.length) {
+    if (exact.length !== 1) return null;
+    // Two records can contain the same underlying question but only one
+    // of their IDs may have aliases in the protocol. That is still a tie.
+    const [candidate] = exact;
+    const question = words(candidate.question).join(' ');
+    const duplicate = rows.some(row => row !== candidate && words(row.question).join(' ') === question);
+    return duplicate ? null : candidate;
+  }
 
   const keys = [...terms(query)];
   if (keys.length < 2) return null;

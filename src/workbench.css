@@ -1,13 +1,15 @@
 :root {
   color-scheme: light;
-  --ui: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
-  --paper: #fdfdfc;
-  --back: #f6f5f2;
+  --typewriter:"PT Mono",Menlo,Consolas,"Liberation Mono","DejaVu Sans Mono",monospace;
+  --ui:var(--typewriter);
+  --sheet:#e1e1e1;
+  --paper: #f3f3f3;
+  --back: #dfdfdf;
   --canvas: color-mix(in srgb,var(--paper) 94%,var(--back));
   --panelbg: color-mix(in srgb,var(--back) 87%,var(--paper));
-  --ink: #25241f;
-  --sub: #4b4841;
-  --quiet: #69675f;
+  --ink: #272727;
+  --sub: #4c4c4c;
+  --quiet: #5f5f5f;
   --rgb: 82 76 67;
   --divider: rgb(var(--rgb)/.135);
   --light: rgb(var(--rgb)/.085);
@@ -20,14 +22,15 @@
 }
 :root[data-theme=dark] {
   color-scheme: dark;
-  --ink: #f2f1ec;
-  --sub: #d7d4cb;
-  --quiet: #b4b1a8;
+  --sheet:#212121;
+  --ink: #ededed;
+  --sub: #d7d7d7;
+  --quiet: #b4b4b4;
   --rgb: 221 212 198;
-  --paper: #242421;
-  --back: #1c1c1a;
+  --paper: #242424;
+  --back: #1c1c1c;
   --canvas: var(--paper);
-  --panelbg: #1e1e1b;
+  --panelbg: #1e1e1e;
   --divider: rgb(var(--rgb)/.15);
 }
 *,*::before,*::after { box-sizing:border-box }
