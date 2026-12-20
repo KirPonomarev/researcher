@@ -1,4 +1,5 @@
 import { formatReport } from './research.mjs';
+import { photoStatus } from './photos.mjs';
 
 const button = (text,callback_data) => ({ text, callback_data });
 const limit = 3200; // Leave room for headings and keep each page readable on mobile.
@@ -39,7 +40,8 @@ export function summary(report) {
   const parts = [brief(report.question,150)];
   if (report.changed && report.delta) parts.push('Что изменилось\n' + brief(report.delta,240));
   parts.push(brief(report.summary,620));
-  if (report.gaps.length) parts.push('Ограничение · ' + brief(report.gaps[0],185));
+  if (report.visual) parts.push(photoStatus(report.visual));
+  if (report.gaps.length && !report.summary.includes(report.gaps[0])) parts.push('Осталось выяснить · ' + brief(report.gaps[0],185));
   if (count) parts.push('Источников · ' + count);
   return parts.join('\n\n');
 }

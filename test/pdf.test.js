@@ -56,3 +56,16 @@ test('PDF rejects oversized and malformed inputs without disclosing their conten
     await assert.rejects(reportPdf(report),{message:'Не удалось подготовить PDF.'});
   }
 });
+
+test('Фото · ссылки на кандидатов вынесены из списка подтверждённых источников', async () => {
+  const url = 'https://example.org/possible';
+  const report = { ...base,visual:{searched:true,matches:[
+    {url,title:'Кандидат'}, {url:'javascript:alert(1)'}, {url:'file:///tmp/secret'}
+  ]} };
+  const chat = formatReport(report,true,{inline:true});
+  assert.match(chat,/визуальной сверки/);
+  assert.doesNotMatch(chat,/Источники|javascript:|file:/);
+  const pdf = await render(report);
+  assert.ok(pdf.includes('/URI (' + url + ')'));
+  assert.doesNotMatch(pdf,/javascript:|file:/);
+});

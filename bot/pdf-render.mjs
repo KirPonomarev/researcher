@@ -4,6 +4,8 @@
 import pdfMake from 'pdfmake/build/pdfmake.min.js';
 import fonts from 'pdfmake/build/vfs_fonts.js';
 import { evidenceIndex } from './research.mjs';
+import { photoStatus } from './photos.mjs';
+import { visualLeads } from './sources.mjs';
 
 pdfMake.addVirtualFileSystem(fonts);
 pdfMake.setUrlAccessPolicy(() => false);
@@ -46,6 +48,10 @@ function document(report) {
     heading('Что изменилось');
     content.push(text(report.delta));
   }
+  const visual = visualLeads(report.visual);
+  if (visual) {
+    content.push(text(photoStatus(visual),{fontSize:10.1,color:grey}));
+  }
   if (findings.length) {
     heading('Что подтверждают источники');
     for (const item of findings) {
@@ -68,6 +74,13 @@ function document(report) {
         { text:[number(source.number),label],bold:true,fontSize:10.4 },
         text(address,{link:url,color:accent,decoration:'underline',fontSize:9.1,margin:[20,2,0,7]})
       ],label.length+address.length));
+    }
+  }
+  if (visual?.matches.length) {
+    heading('Страницы для визуальной сверки');
+    content.push(text('Сходство само по себе не подтверждает авторство.',{fontSize:10.1,color:grey}));
+    for (const {title,url} of visual.matches) {
+      content.push(text(title,{link:url,color:accent,decoration:'underline',margin:[0,5,0,0]}));
     }
   }
   notes('Поисковые запросы',report.queries);

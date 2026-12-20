@@ -3,6 +3,7 @@ import { research, formatReport } from './research.mjs';
 import { actions, progress, welcome, welcomeEntities, intervalPicker, periods } from './guide.mjs';
 import { reading, requestedFile, requestedPage, summary } from './reading.mjs';
 import { splitVoice, ServiceError } from './transport.mjs';
+import { missingPhoto, needPhoto, photoOf } from './photos.mjs';
 
 const prompts = {
   check:'Какое утверждение проверить?',
@@ -20,11 +21,11 @@ export const menu = Object.entries({
 }).map(([command,description]) => ({ command, description }));
 const help = [
   'Ресерчер',
-  'Напишите вопрос или отправьте голосовое. Чтобы выбрать режим, откройте меню и ответьте на мой вопрос.',
+  'Напишите вопрос или отправьте голосовое. Для проверки фото добавьте вопрос в подпись или ответьте на снимок. Подойдут JPEG, PNG, GIF и WebP до 20 МБ.',
   '/check — проверить утверждение\n/search — найти материалы\n/research — углублённый разбор\n/chat — диалог без поиска',
   '/watch — выбрать интервал наблюдения\n/watches — активные темы\n/history — последние задания\n/stop номер — остановить\n/forget — удалить историю и остановить задачи',
   '«Полный отчёт» открывает текст и кнопки скачивания PDF и TXT. Ответьте на сводку текстом или голосом «Пришли PDF», «Покажи подробнее», «Дальше» или «Сверни».',
-  'Для продолжения ответьте на сводку. Текст, аудио и запросы отправляются в DeepSeek. Не передавайте конфиденциальные данные.'
+  'Для продолжения ответьте на сводку. Текст, аудио и фото отправляются в DeepSeek. Не передавайте конфиденциальные данные.'
 ].join('\n\n');
 const button = (text, callback_data) => ({ text, callback_data });
 const context = report => report && ({ question:report.question, summary:report.summary, claims:report.claims });
@@ -180,25 +181,53 @@ export class Editor {
       if (!prior) return send('Эта версия отчёта недоступна.');
       if (action === 'watch' || period) {
         const existing = s.db.selectObjects("SELECT * FROM jobs WHERE priority=0 AND state IN ('ready','running')")
-          .some(row => s.parseJob(row).spec.query === prior.question);
+          .some(row => {
+            const spec = s.parseJob(row).spec;
+            return spec.query === prior.question && spec.photo?.file === job.spec.photo?.file;
+          });
         if (existing) return send('За этой темой уже ведётся наблюдение. См. /watches.');
         if (!period) {
           const picker = intervalPicker(':' + link(id,version));
           picker.buttons.push([button('К сводке','read:' + link(id,version) + ':0')]);
           return this.tg.edit(owner,mid,picker.text,picker.buttons);
         }
-        await this.enqueue(key,{ kind:'watch', query:prior.question, minutes:Number(period[1]) },prior);
+        await this.enqueue(key,{ kind:'watch', query:prior.question, minutes:Number(period[1]), photo:job.spec.photo },prior);
         return this.show(mid,ref,0);
       }
-      return this.enqueue(key, { kind:action, query:prior.question, prior:context(prior) });
+      return this.enqueue(key, { kind:action, query:prior.question, prior:context(prior), photo:job.spec.photo });
     }
-    const parts = text.match(/^\/([a-z]+)(?:@[\w]+)?(?:\s+([\s\S]*))?$/i);
+    const attached = photoOf(message);
+    if (message.document && !attached) {
+      if (personal) return send('Для проверки снимка пришлите JPEG, PNG, GIF или WebP до 20 МБ.');
+      return;
+    }
+    const input = attached ? message.caption?.trim() ?? '' : text;
+    const parts = input.match(/^\/([a-z]+)(?:@[\w]+)?(?:\s+([\s\S]*))?$/i);
     const reply = message.reply_to_message?.message_id;
     const prev = personal && reply && s.get(messageKey(owner, reply));
     const cmd = parts?.[1].toLowerCase() ?? prev?.prompt;
-    const query = (parts ? parts[2] ?? '' : text).trim();
+    let query = (parts ? parts[2] ?? '' : input).trim();
     if (fromChannel && !['check','research','search'].includes(cmd)) return;
-    if (!parts && prev?.prompt && s.clock() > prev.until) return send('Выберите команду в меню ещё раз.');
+    if (attached && cmd && !['chat','search','research','check','watch'].includes(cmd)) return send(help);
+    if (!parts && prev?.until && s.clock() > prev.until) return send(prev.photo || prev.photoQuery
+      ? 'Пришлите снимок с вопросом ещё раз.' : 'Выберите команду в меню ещё раз.');
+    const replied = message.reply_to_message;
+    const inChat = personal && replied && replied.chat?.id === owner && replied.from?.id === owner;
+    const pending = personal && s.get('reply/pending-photo');
+    let photo = attached ?? (inChat ? photoOf(replied) : undefined);
+    if (!photo && prev?.photo && s.clock() <= prev.until) photo = prev.photo;
+    if (!photo && prev?.id && !parts) photo = s.job(prev.id)?.spec.photo;
+    if (!photo && !reply && pending?.until > s.clock() && missingPhoto(query)) photo = pending.photo;
+    if (photo?.error) return send(photo.error);
+    if (attached && !query && prev?.photoQuery) query = prev.photoQuery;
+    if (photo && !query && !message.voice) {
+      if (message.media_group_id || !personal) return;
+      const request = await this.tg.prompt(owner,'Что проверить на фото? Например, «Найди первоисточник». Снимок будет передан в DeepSeek.');
+      const ref = { photo, prompt:cmd, until:s.clock()+5*60_000 };
+      s.set(messageKey(owner,request.message_id),ref);
+      s.set('reply/pending-photo',ref);
+      return;
+    }
     if (personal && Object.hasOwn(prompts,cmd) && !query && !message.voice) {
       // Bind the mode to a reply, never to the next unrelated message.
       if (cmd === 'watch') {
@@ -227,15 +256,22 @@ export class Editor {
     if (cmd && !['chat','search','research','check','watch'].includes(cmd)) return send(help);
     if (!query && !message.voice) return send('Добавьте вопрос после команды или пришлите голосовое.');
     if (message.voice?.file_size > 20 * 1024 * 1024) return send('Файл больше 20 МБ. Пришлите запись частями.');
-    if (!parts && prev?.id && query && await this.readReply(reply,prev,query)) return;
+    if (!attached && !parts && prev?.id && query && await this.readReply(reply,prev,query)) return;
+    if (!photo && !message.voice && missingPhoto(query)) {
+      if (!personal) return send('Добавьте снимок к команде в канале.');
+      const request = await this.tg.prompt(owner,needPhoto);
+      s.set(messageKey(owner,request.message_id),{ photoQuery:query, prompt:cmd, until:s.clock()+15*60_000 });
+      return;
+    }
     const prior = prev?.id && context(s.report(prev.id, prev.version));
     const voice = message.voice && { file:message.voice.file_id, seconds:message.voice.duration };
     const watch = parts && cmd === 'watch' && /^(5|10|15|30)\s+(?:мин(?:ут)?\s+)?(.+)$/is.exec(query);
     if (parts && cmd === 'watch' && !watch && /^\d+\s+мин(ут)?\s+/i.test(query)) return send('Выберите 5, 10, 15 или 30 минут через /watch.');
     const minutes = watch ? Number(watch[1]) : !parts ? prev?.minutes : undefined;
     const target = !parts && voice && prev?.id ? { reply, id:prev.id,version:prev.version } : undefined;
-    return this.enqueue(key, { kind:cmd === 'research' ? 'deep' : cmd ?? 'auto',
-      query:watch ? watch[2] : query || undefined, voice, prior, minutes, target });
+    await this.enqueue(key, { kind:cmd === 'research' ? 'deep' : cmd ?? 'auto',
+      query:watch ? watch[2] : query || undefined, voice, photo, prior, minutes, target });
+    if (pending) s.set('reply/pending-photo',null);
   }
 
   async enqueue(id, task, baseline) {
@@ -321,8 +357,19 @@ export class Editor {
       if (this.guest && (query.match(/https?:\/\//ig)?.length ?? 0) > 10) {
         throw new ServiceError('Запрос', 'разделите подборку на сообщения до 10 ссылок', true);
       }
+      if (!spec.photo && missingPhoto(query)) {
+        this.state.finishReading(job);
+        this.state.notify(job.id,'missing-photo','Пришлите фото с вопросом в подписи или ответьте голосовым на сам снимок.');
+        return;
+      }
       const watch = spec.kind === 'watch';
-      const report = await research({ query, kind:spec.kind, prior:spec.prior, previous:job.result, ds:this.ds,
+      // Reuse a watch's visual leads; never repeatedly send a private photo on a timer.
+      const visual = spec.photo && (following?.visual ?? await memo('visual',async () => {
+        const bytes = await this.tg.download(spec.photo.file,signal);
+        signal.throwIfAborted();
+        return this.ds.inspect(query,bytes,signal,spec.kind !== 'chat');
+      }));
+      const report = await research({ query, visual, kind:spec.kind, prior:spec.prior, previous:job.result, ds:this.ds,
         signal, memo, day:new Date(this.state.clock()).toISOString().slice(0,10) });
       if (this.guest && !this.guest.allowed()) controller.abort();
       signal.throwIfAborted();

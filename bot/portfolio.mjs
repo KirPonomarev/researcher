@@ -123,7 +123,8 @@ export class Portfolio {
     if (!this.state.get('owner') || v.identity(row).chat !== id) throw new Error('Wrong recipient');
     this.state.write('UPDATE visitors SET last_seen=? WHERE id=?',v.now(),row.id);
     // Keep an individual input from fanning out into hundreds of paid fetches.
-    if (!cb && (text.match(/https?:\/\//ig)?.length ?? 0) > 10) {
+    const request = update.message?.caption ?? text;
+    if (!cb && (request.match(/https?:\/\//ig)?.length ?? 0) > 10) {
       return this.tg.send(id,'Разделите подборку на сообщения до 10 ссылок каждое.');
     }
     return this.session(row,editor => editor.accept(update));

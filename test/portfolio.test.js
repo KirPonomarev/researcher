@@ -343,3 +343,32 @@ test('Пауза прерывает гостевую работу, не затр
   assert.equal(f.p.live.size,0);
   assert.equal(f.p.state.recent().length,1);
 });
+
+test('Фото и подпись гостя остаются в его чате, ограничения доступа работают и для вложений',async t => {
+  const f = fixture(t);
+  await f.join(guest); await f.join(other);
+  const photo = [{file_id:'guestFile',width:200,height:300}];
+  const caption = 'Где опубликован снимок?';
+  let inspections = 0;
+  f.ds.inspect = async query => {
+    assert.equal(query,caption);
+    inspections++;
+    return {text:'Здание музея',searched:false};
+  };
+  await f.command(guest,undefined,{photo,caption:'https://example.org/ '.repeat(11)});
+  assert.match(f.sent.at(-1).body,/10 ссылок/);
+  await f.command(guest,undefined,{photo});
+  await f.command(other,'найди первоисточник фото');
+  assert.match(f.sent.at(-1).body,/Пришлите сам/);
+  assert.equal(f.p.visitors.list(0).find(row => row.id === f.p.visitors.byChat(other).id).total,0);
+  await f.command(guest,undefined,{photo,caption});
+  await f.work(); await f.deliver();
+  assert.equal(inspections,1);
+  assert.equal(f.sent.at(-1).to,guest);
+  assert.ok(f.sent.at(-1).body.includes(caption));
+  assert.equal(f.sent.some(m => m.to !== guest && m.body.includes(caption)),false);
+  await f.command(owner,'/close');
+  await f.command(guest,undefined,{photo,caption});
+  await f.work();
+  assert.equal(inspections,1);
+});

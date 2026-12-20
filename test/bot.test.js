@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { sha } from '../scripts/workspace-primitives.mjs';
 import { Editor } from '../bot/editor.mjs';
 import { pages, reading, requestedFile, requestedPage } from '../bot/reading.mjs';
-import { formatReport } from '../bot/research.mjs';
+import { formatReport, verifyReport } from '../bot/research.mjs';
 import { BotState, box } from '../bot/state.mjs';
 import { telegram, deepseek, splitVoice, ServiceError } from '../bot/transport.mjs';
 import { pollBatch } from '../bot/poll.mjs';
@@ -202,11 +202,11 @@ test('Polling · повтор пакета, голос, продолжение �
   await next.accept(callback(expanded.buttons[0][1].callback_data,101,reply.id));
   await next.accept(callback(expanded.buttons[1][0].callback_data,102,reply.id));
   assert.equal(edits.at(-1).body,reply.body);
-  assert.equal(calls.length,2);
+  assert.equal(calls.length,5);
   assert.ok(docs[0].includes(sample));
   await next.accept(message('А когда?', 21, { reply_to_message:{ message_id:reply.id } }));
   await next.work();
-  assert.equal(calls[2].input.prior.question,'Голосовой вопрос');
+  assert.equal(calls[5].input.prior.question,'Голосовой вопрос');
 });
 
 test('Углубить · три независимых читателя и арбитр. Повтор после сбоя продолжает с контрольной точки', async t => {
@@ -231,10 +231,10 @@ test('Углубить · три независимых читателя и ар
   assert.deepEqual(Object.keys(env.calls.at(-1).input.reviews), ['researcher','skeptic','method']);
 });
 
-test('Обычные запросы и мониторинг идут на high, свободный запрос переключается на max после выбора deep',async t => {
+test('Быстрые команды и мониторинг идут на high, свободное исследование включает трёх рецензентов и max',async t => {
   for (const [command,expected] of [
     ['/chat',['high']], ['/check',['high','high']], ['/search',['high','high']],
-    ['/watch',['high','high']], ['',['high','high']]
+    ['/watch',['high','high']], ['',['high','max','max','max','max']]
   ]) {
     const {bot,calls} = fixture(t);
     await bot.accept(message((command+' Выставка').trim()));
@@ -702,4 +702,188 @@ test('Telegram редактирует сообщение по id, повторн
     return Response.json({ok:false,description:'Bad Request: message is not modified'},{status:400});
   });
   assert.equal(await tg.edit(123,7,'Подробнее',buttons),true);
+});
+
+const photo = [{file_id:'telegram-large',width:1200,height:800},{file_id:'telegram-small',width:100,height:75}];
+const caption = 'найди первоисточник фото';
+const archiveUrl = 'https://example.net/archive';
+const inspection = { text:'Надпись на фасаде музея', searched:true, matches:[
+  {url:archiveUrl+'?utm_source=feed',title:'Коллекция'},{url:archiveUrl},{url:'http://127.0.0.1/x'}
+], pages:[] };
+
+test('Фото с подписью проходит от Telegram до сверки и экспорта. Первая версия без мнимых изменений',async t => {
+  const {bot,sent,calls,file,restart} = fixture(t,{mode:'chat'});
+  await bot.accept(message(undefined,1,{caption,photo}));
+  assert.match(sent[0].body,/Проверяю снимок/);
+  const next = restart();
+  next.tg.download = async id => { assert.equal(id,'telegram-large'); return Buffer.from('mock'); };
+  next.ds.inspect = async (q,b,signal,web) => {
+    assert.equal(q,caption); assert.equal(b.toString(),'mock'); assert.equal(web,true);
+    return inspection;
+  };
+  next.ds.page = async url => { assert.equal(url,archiveUrl); return {content:sample}; };
+  await next.work();
+  await next.deliver();
+  const report = next.state.recent()[0].result;
+  assert.equal(report.question,caption);
+  assert.equal(report.claims[0].url,archiveUrl);
+  assert.equal(report.delta,'');
+  assert.match(sent.at(-1).body,/Поиск по снимку.*1/);
+  assert.doesNotMatch(sent.at(-1).body,/Что изменилось/);
+  assert.match(formatReport(report,true),/Страницы для визуальной сверки/);
+  assert.equal(calls[0].input.visual.text,inspection.text);
+  assert.equal(calls.length,5);
+  assert.doesNotMatch(JSON.stringify({report,calls}),/telegram-large|127\.0\.0\.1/);
+  assert.equal(readFileSync(file).includes(Buffer.from('telegram-large')),false);
+  await next.accept(callback(sent.at(-1).buttons[0][0].callback_data,100,sent.at(-1).id));
+  assert.equal(next.state.recent()[0].spec.photo.file,'telegram-large');
+});
+
+test('Запрос без снимка, затем ответ изображением. Голос без объекта не запускает веб-поиск',async t => {
+  const {bot,calls,sent} = fixture(t);
+  await bot.accept(message(caption));
+  assert.match(sent.at(-1).body,/Пришлите сам снимок/);
+  assert.equal(bot.state.recent().length,0);
+  bot.ds.asr = async () => 'Кто автор этой фотографии?';
+  await bot.accept(message(undefined,2,{voice:{file_id:'ask',duration:2}}));
+  await bot.work(); await bot.deliver();
+  assert.match(sent.at(-1).body,/Пришлите фото/);
+  assert.equal(calls.length,0);
+  await bot.accept(message(undefined,3,{reply_to_message:{message_id:sent[0].id},document:{
+    file_id:'original.png',mime_type:'image/png'
+  }}));
+  assert.equal(bot.state.recent()[0].spec.query,caption);
+  assert.equal(bot.state.recent()[0].spec.photo.file,'original.png');
+  await bot.accept(message('Как найти первоисточник фото?',4));
+  assert.equal(bot.state.recent()[0].spec.photo,undefined);
+});
+
+test('Фото отдельно привязывается к вопросу в течение пяти минут или явно через ответ. Чужой снимок не подставляется',async t => {
+  const {bot,sent,advance} = fixture(t);
+  await bot.accept(message(undefined,1,{photo}));
+  assert.match(sent.at(-1).body,/Что проверить/);
+  await bot.accept(message(caption,2));
+  assert.equal(bot.state.recent()[0].spec.photo.file,'telegram-large');
+  await bot.accept(message(undefined,3,{photo}));
+  advance(301_000);
+  await bot.accept(message(caption,4));
+  assert.match(sent.at(-1).body,/Пришлите сам/);
+  const replied = message(undefined,3,{photo}).message;
+  await bot.accept(message(caption,5,{reply_to_message:{...replied,chat:{id:99}}}));
+  assert.match(sent.at(-1).body,/Пришлите сам/);
+  await bot.accept(message(caption,6,{reply_to_message:replied}));
+  assert.equal(bot.state.recent()[0].spec.photo.file,'telegram-large');
+  await bot.accept(message(undefined,7,{caption:'/forget ПОДТВЕРЖДАЮ',photo}));
+  assert.equal(bot.state.recent().length,2);
+  await bot.accept(message(undefined,8,{caption,document:{file_id:'big',mime_type:'image/jpeg',file_size:21*1024*1024}}));
+  assert.match(sent.at(-1).body,/20 МБ/);
+  assert.equal(bot.state.recent().length,2);
+});
+
+test('Не выдаёт описание или результат визуального поиска за проверенный источник',async t => {
+  for (const searched of [true,false]) {
+    const {bot,sent} = fixture(t);
+    bot.ds.inspect = async () => ({ ...inspection,searched });
+    bot.ds.page = async () => { throw new ServiceError('DeepSeek',404,true); };
+    bot.ds.search = async () => [];
+    await bot.accept(message(undefined,1,{caption,photo}));
+    await bot.work(); await bot.deliver();
+    const report = bot.state.recent()[0].result;
+    assert.deepEqual(report.claims,[]);
+    assert.doesNotMatch(sent.at(-1).body,/Источников ·/);
+    if (!searched) assert.match(sent.at(-1).body,/по самому снимку не выполнен/);
+    else assert.ok(formatReport(report,true).includes(archiveUrl));
+  }
+});
+
+test('DeepSeek получает байты, серверные результаты и текст не смешиваются. /chat обходится без сети поиска',async () => {
+  const bytes = Buffer.from('89504e470d0a1a0a0000000d','hex');
+  let web = true;
+  const ds = deepseek('test',async (_url,{body}) => {
+    const input = JSON.parse(body);
+    const [q,image] = input.messages[1].content;
+    assert.equal(q.text,caption);
+    assert.equal(image.image_url.url,'data:image/png;base64,' + bytes.toString('base64'));
+    assert.equal(input.response_format,undefined);
+    assert.deepEqual(input.tools,web ? [{type:'deepseek_web_search'}] : undefined);
+    assert.equal(input.reasoning_effort,web?'max':'high');
+    const call = (kind,status,url) => ({type:'deepseek_web_search',kind,status,sources:[
+      {url,title:'Страница',snippet:'not evidence',image_url:'not the page'}
+    ]});
+    return Response.json({choices:[{finish_reason:'stop',message:{content:'Описание',server_tool_calls:web ? [
+      {reasoning_content:'private',calls:[call('deep_image_search','completed',archiveUrl),
+        call('image_search','failed','ignore'),call('deep_search','completed','https://example.org/')]}
+    ]:[]}}]});
+  });
+  const result = await ds.inspect(caption,bytes);
+  assert.equal(result.searched,true);
+  assert.equal(result.matches.length,1);
+  assert.equal(result.matches[0].url,archiveUrl);
+  assert.equal(result.pages.length,1);
+  assert.doesNotMatch(JSON.stringify(result),/ignore|private|not evidence|not the page/);
+  web = false;
+  assert.equal((await ds.inspect(caption,bytes,undefined,false)).searched,false);
+  await assert.rejects(ds.inspect(caption,Buffer.from('<html>broken</html>')),ServiceError);
+});
+
+test('Рецензенты могут расширить поиск. Цитата после 9000 символов проходит, склейка фрагментов отклоняется',async t => {
+  const {bot,calls} = fixture(t);
+  const searched = [];
+  const original = bot.ds.reason;
+  const quote = 'Дневник экспедиции опровергает датировку.';
+  bot.ds.reason = async (task,input,...args) => {
+    if (task.includes('план проверки')) return { question:input.query, mode:'check',
+      queries:['основа','архив','сравнение','версии','история','анализ'] };
+    if (task.includes('опровержения')) return {notes:['Искать дневник'],followUp:'дневник экспедиции'};
+    if (input.reviews) {
+      assert.equal(input.documents.length,2);
+      assert.ok(input.documents[1].text.includes(quote));
+      return { summary:'Появилось возражение',claims:[{id:2,quote,claim:'Спорная дата'}],gaps:[] };
+    }
+    return original(task,input,...args);
+  };
+  bot.ds.search = async (q,sig,count) => {
+    assert.equal(count,12); searched.push(q);
+    return q.includes('дневник') ? [{url:archiveUrl,content:'Пример '.repeat(4000)+quote}]
+      : [{url:'https://example.org/'+q,content:sample}];
+  };
+  await bot.accept(message('Проверь датировку'));
+  await bot.work();
+  assert.equal(searched.length,7);
+  assert.equal(calls[0].input.documents.length,1);
+  assert.equal(bot.state.recent()[0].result.claims[0].quote,quote);
+  assert.throws(() => verifyReport({summary:'Ответ',claims:[{id:1,quote:'древняя […] летопись',claim:'Версия'}],
+    gaps:[]},[{id:1,text:'древняя\n[…]\nлетопись'}]),ServiceError);
+});
+
+test('При наблюдении обновляются страницы, сам снимок повторно не передаётся', async t => {
+  const {bot,advance,sent} = fixture(t);
+  let downloads = 0;
+  bot.tg.download = async () => { downloads++; return Buffer.from('mock'); };
+  bot.ds.inspect = async () => ({text:'Выставка',searched:true,matches:[],pages:[]});
+  await bot.accept(message(undefined,1,{caption:'/watch 5 '+caption,photo}));
+  await bot.work(); await bot.deliver();
+  advance(300_001);
+  await bot.work(); await bot.deliver();
+  assert.equal(downloads,1);
+  assert.equal(sent.length,2);
+  assert.equal(bot.state.recent()[0].cursor,2);
+});
+
+test('Отмена загрузки снимка не оставляет задачи поиска и не отправляет файл в модель',async t => {
+  const {bot,calls} = fixture(t);
+  let unblock, inspected = false;
+  const started = new Promise(resolve => {
+    bot.tg.download = () => new Promise(done => { unblock=done; resolve(); });
+  });
+  bot.ds.inspect = async () => { inspected=true; };
+  await bot.accept(message(undefined,1,{caption,photo}));
+  const work = bot.work();
+  await started;
+  await bot.accept(message('/stop 9001',2));
+  unblock(Buffer.from('mock'));
+  await work;
+  assert.equal(inspected,false);
+  assert.equal(calls.length,0);
+  assert.equal(bot.state.recent()[0].state,'cancelled');
 });
