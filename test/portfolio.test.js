@@ -87,7 +87,8 @@ test('Вход доступен только человеку по ссылке 
   assert.equal(sent.at(-1).buttons,undefined);
   assert.match(sent.at(-1).body,/5, 10, 15 или 30/);
   const guestIntro = sent.at(-1).body;
-  assert.match(guestIntro,/DeepSeek расшифровывает голосовое сообщение/);
+  assert.match(guestIntro,/Исследовательская архитектура\n— Web Intelligence/);
+  assert.match(guestIntro,/DeepSeek.*Не присылайте конфиденциальные данные\.\n\nДоступ до /);
   assert.match(sent.at(-1).body,/Владелец видит имя и статистику.*\/forget/);
   await click(guest,'admin:close');
   await command(guest,'/close');

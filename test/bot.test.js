@@ -441,23 +441,35 @@ test('FFmpeg · реальный Ogg Opus 131 секунду разбивает�
   }
 });
 
-test('Приветствие и справка без кнопок, интервал выбирается отдельно',async t => {
-  const {bot,sent} = fixture(t);
+test('Приветствие показывает шесть функций подряд без перечня стека, кнопок и вызова модели',async t => {
+  const {bot,sent,calls} = fixture(t);
   await bot.accept(message('/start'));
   assert.equal(sent.at(-1).buttons,undefined);
+  assert.equal(calls.length,0);
   const intro = sent.at(-1).body;
-  assert.match(intro,/Задайте вопрос текстом или голосом.*краткую сводку/);
-  assert.match(intro,/углубить — изучить тему подробнее.*оспорить — найти аргументы против/);
-  assert.match(intro,/DeepSeek расшифровывает голосовое сообщение/);
-  assert.match(intro,/четыре ИИ-агента.*Исследователь.*Критик.*Методолог.*Арбитр/s);
-  assert.match(intro,/Каждую роль может выполнять отдельная нейросеть/);
-  assert.doesNotMatch(intro,/все роли выполняет DeepSeek|одной модели|Роутер|\*\*/i);
-  assert.match(intro,/5, 10, 15 или 30 минут.*новые факты/);
-  assert.match(intro,/Полный отчёт доступен в чате, PDF и TXT\.$/);
+  const labels = ['Web Intelligence','Scientific Search','Document Intelligence',
+    'Multi-Agent Reasoning','Evidence Verification','Continuous Monitoring'];
+  const blocks = intro.split('\n\n');
+  assert.equal(blocks.length,5);
+  assert.match(blocks[0],/^Ресерчер\nМногоагентная система/);
+  assert.match(blocks[1],/Задайте вопрос текстом или голосом.*ссылку, фото или PDF/);
+  const [heading,...lines] = blocks[2].split('\n');
+  assert.equal(heading,'Исследовательская архитектура');
+  assert.deepEqual(lines.map(line=>line.split(' · ')[0]),labels.map(name=>'— '+name));
+  assert.match(blocks[3],/^До 32 документов за одно исследование\.\n.*углубить или оспорить.*PDF и TXT/);
+  assert.match(blocks[3],/5, 10, 15 или 30 минут.*новых фактах/);
+  assert.match(blocks[3],/\/archive/);
+  assert.match(blocks[4],/DeepSeek.*Не присылайте конфиденциальные данные/);
+  assert.doesNotMatch(intro,/технологический стек|Crawlee|Playwright|Chromium|Readability|Tesseract|PDF\.js|SQLite|AES-256|Landlock|\*\*|\n{3}/i);
   assert.deepEqual(sent.at(-1).entities.map(({type,offset,length}) => {
     assert.equal(type,'bold');
+    assert.ok(offset>=0 && length>0);
     return intro.slice(offset,offset+length);
-  }),['Ресерчер','углубить','оспорить','Как это работает','Следить']);
+  }),['Ресерчер',heading,...labels,'До 32 документов за одно исследование.']);
+});
+
+test('Справка без кнопок, интервал выбирается отдельно',async t => {
+  const {bot,sent} = fixture(t);
   await bot.accept(message('/help',2));
   assert.equal(sent.at(-1).buttons,undefined);
   assert.match(sent.at(-1).body,/PDF и TXT/);
