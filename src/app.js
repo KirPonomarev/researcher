@@ -1,6 +1,6 @@
 import { publicationDate } from './inquiry/evidence.js';
 import { connectPicker, openIndex } from './inquiry/library.js';
-import { caseURL, caseScope, importKey, scopedImports } from './inquiry/cases.js';
+import { caseURL, caseScope, exampleQuestion, importKey, scopedImports } from './inquiry/cases.js';
 import initSqlite from '../vendor/sqlite/index.mjs';
 import { openStorage } from './storage.js';
 import { extractPages, inspectFile } from './import.js';
@@ -150,6 +150,12 @@ function updateStatus() {
 const addressable = new Set(['lab','evidence','sources','entities']);
 function readRoute() {
   const section = view();
+  if (section === 'ask' && location.hash.startsWith('#ask/')) {
+    const query = exampleQuestion(engine, location.hash.slice('#ask/'.length));
+    questions.select(query);
+    if (!query) history.replaceState(null, '', '#ask');
+    return;
+  }
   if (!addressable.has(section) || !location.hash.includes('/')) return;
   let id;
   try { id = decodeURIComponent(location.hash.slice(location.hash.indexOf('/') + 1)); }

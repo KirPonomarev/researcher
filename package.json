@@ -1,6 +1,7 @@
 {
   "name": "researcher",
   "version": "0.8.0",
+  "macBuild": 9,
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,13 +13,17 @@
     "bot": "node bot/main.mjs",
     "test:bot": "node --test test/bot.test.js test/portfolio.test.js test/expenses.test.js test/pdf.test.js",
     "study": "node scripts/run-study.mjs",
+    "report": "npm run build && node scripts/verification.mjs --write",
+    "check:docs": "node scripts/check-docs.mjs",
+    "check:report": "npm run build && node scripts/verification.mjs",
     "evaluate": "node scripts/evaluate.mjs",
     "demo:check": "node scripts/demo-check.mjs",
     "test:ui": "npm run build && node scripts/ui-check.mjs",
     "test:mac": "node scripts/mac/verify.mjs",
+    "release:mac": "npm run mac && node scripts/mac/verify.mjs --checksum",
     "mac": "npm run build && node scripts/mac/build.mjs",
     "verify:demo": "npm run build && node scripts/verify-demo.mjs",
-    "verify": "npm test && npm run evaluate && npm run study -- --check && npm run demo:check && npm run demo:newsroom && node scripts/accept-local.mjs && npm run verify:demo && node scripts/ui-check.mjs",
+    "verify": "npm run check:docs && npm test && npm run evaluate && npm run study -- --check && npm run demo:check && npm run demo:newsroom && node scripts/accept-local.mjs && npm run verify:demo && node scripts/verification.mjs && node scripts/ui-check.mjs",
     "test": "node --test"
   },
   "engines": {

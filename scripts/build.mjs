@@ -29,6 +29,7 @@ await Promise.all([
   cp(join(pdf, 'build/pdf.worker.min.mjs'), join(out, 'vendor/pdf.worker.mjs')),
   ...['cmaps', 'standard_fonts', 'wasm', 'iccs'].map(name =>
     cp(join(pdf, name), join(out, 'vendor', name), { recursive: true })),
+  cp(join(root, 'THIRD_PARTY_NOTICES.md'), join(out, 'vendor/THIRD_PARTY_NOTICES.txt')),
   cp(join(pdf, 'LICENSE'), join(out, 'vendor/pdf-license.txt')),
   cp(join(tesseract, 'dist/tesseract.esm.min.js'), join(out, 'vendor/ocr/tesseract.mjs')),
   ...['worker.min.js', 'worker.min.js.LICENSE.txt', 'tesseract.min.js.LICENSE.txt'].map(name =>

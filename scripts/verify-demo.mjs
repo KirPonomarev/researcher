@@ -16,6 +16,7 @@ const exact = (dir,allowed) => assert.deepEqual(readdirSync(join(root,dir)).sort
 const { catalog, entries } = readLibrary(join(root, 'data'));
 assert.deepEqual(catalog, readLibrary().catalog);
 exact('.', ['src','index.html','styles.css','data','vendor']);
+assert.deepEqual(read('vendor/THIRD_PARTY_NOTICES.txt'), readFileSync(join(root, '../THIRD_PARTY_NOTICES.md')));
 exact('data', ['artifacts','catalog.json',...entries.map(item => item.file)]);
 exact('data/artifacts', ['README.md',...new Set(entries.flatMap(item => item.artifacts))]);
 for (const path of readdirSync(root,{recursive:true,withFileTypes:true})) {

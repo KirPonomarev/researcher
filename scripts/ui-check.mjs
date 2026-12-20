@@ -94,7 +94,7 @@ try {
     await page.keyboard.press('Escape');
     await checkLayout('ask-shigir');
     await ask('Это изображение древнего бога?','Недостаточно данных');
-    await ask('Это самая старая статуя в мире?','Опровергнуто');
+    await ask('Это самая старая скульптура в мире?','Опровергнуто');
     assert.match(await el('#ask-answer').innerText(),/Человекольва/);
     await ask('Это самая старая деревянная скульптура в мире?','Ограниченные основания');
     await page.setViewportSize({width:1272,height:798});
@@ -453,6 +453,21 @@ try {
       origin = line.split(' · ')[1];
       assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
       if (!empty) {
+        const example = origin + '/?case=shigir#ask/';
+        await page.goto(example + 'world-record');
+        await el('#answer-title').filter({ hasText:'Опровергнуто' }).waitFor();
+        assert.equal(await el('#question').inputValue(),'Это самая старая скульптура в мире?');
+        await page.goto(example + 'wood-record');
+        await el('#answer-title').filter({ hasText:'Ограниченные основания' }).waitFor();
+        await page.reload();
+        await el('#answer-title').filter({ hasText:'Ограниченные основания' }).waitFor();
+        assert.equal(await page.locator('[data-ask="recall"]').count(),0);
+        await click('[data-ask="clear"]');
+        assert.equal(new URL(page.url()).hash,'#ask');
+        await page.goto(example + 'wolf-selection');
+        await el('#question').waitFor();
+        assert.equal(await el('#question').inputValue(),'');
+        assert.equal(new URL(page.url()).hash,'#ask');
         await page.goto(origin);
         await checkInquiry(true);
         await checkCaseSwitch(true);

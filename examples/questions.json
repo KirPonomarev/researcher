@@ -1,0 +1,64 @@
+[
+  {
+    "case": "shigir",
+    "question": "Это самая старая скульптура в мире?",
+    "claim": "world-record",
+    "verdict": "refuted",
+    "passage": "ulm-lion/1"
+  },
+  {
+    "case": "shigir",
+    "question": "Это самая старая деревянная скульптура в мире?",
+    "claim": "wood-record",
+    "verdict": "limited",
+    "passage": "terberger-2021/4"
+  },
+  {
+    "case": "shigir",
+    "question": "Сколько лет Шигирскому идолу?",
+    "claim": "carving-date",
+    "verdict": "limited",
+    "passage": "chairkina-2021/1",
+    "exclude": "dataset:shigir-ams-2014",
+    "remainingSupport": 0
+  },
+  {
+    "case": "shigir",
+    "question": "Это изображение древнего бога?",
+    "claim": "meaning",
+    "verdict": "unproven",
+    "passage": "terberger-2021/5"
+  },
+  {
+    "case": "shigir",
+    "question": "Где нашли Шигирского идола на Марсе?",
+    "claim": null,
+    "hit": "terberger-2021/1"
+  },
+  {
+    "case": "wolves",
+    "question": "Каких лосей волки выбирают чаще?",
+    "claim": "wolf-selection",
+    "verdict": "supported",
+    "passage": "hoy-2022/2"
+  },
+  {
+    "case": "wolves",
+    "question": "Улучшают ли волки здоровье популяции лосей?",
+    "claim": "herd-health",
+    "verdict": "limited",
+    "passage": "vucetich-2004/1"
+  },
+  {
+    "case": "wolves",
+    "question": "Сколько волков живёт на Марсе?",
+    "claim": null,
+    "hit": null
+  },
+  {
+    "case": "terminal",
+    "question": "терминал",
+    "claim": null,
+    "hit": "release-v1/1"
+  }
+]

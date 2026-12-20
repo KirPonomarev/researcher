@@ -11,7 +11,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
+    name: Researcher · checks and browser demo
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -26,9 +28,24 @@ jobs:
           fi
           ffmpeg -version
       - run: npm ci --ignore-scripts
-      - run: npm run verify
+      - name: Check documentation, studies, reports and Chrome
+        run: npm run verify
         env:
           RESEARCHER_FFMPEG: ffmpeg
+      - name: Summarize verified cases
+        run: |
+          node <<'JS' >> "$GITHUB_STEP_SUMMARY"
+          const { version, cases } = require('./reports/verification.json');
+          console.log('## Ресерчер ' + version + '\n');
+          console.log('| Дело | Источники | Вопросы | Тезисы | Привязки | Шаги | Повтор |');
+          console.log('| --- | ---: | ---: | ---: | ---: | ---: | --- |');
+          for (const { key, sources, questions, lab } of cases) {
+            const references = lab?.claims.reduce((n, claim) => n + claim.references, 0);
+            const row = [key, sources, questions.length, lab?.claims.length, references, lab?.steps,
+              lab && (lab.replayed ? 'совпал' : 'расхождение')];
+            console.log('| ' + row.map(value => value ?? '—').join(' | ') + ' |');
+          }
+          JS
       - uses: actions/upload-pages-artifact@v4
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:

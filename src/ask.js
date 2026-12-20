@@ -70,6 +70,7 @@ export function questionUI({ root, render, openDialog, download, announce, inval
   }
 
   function ask(query) {
+    if (location.hash.startsWith('#ask/')) history.replaceState(null, '', '#ask');
     select(query);
     if (query && !ui.history.value.paused) {
       const row = {query, at:Date.now(), ...describeResult(ui.result)};

@@ -10,7 +10,7 @@ import { exportBackup } from '../research-core/workspace/workspace-backup.mjs';
 import { runStudy } from '../research-core/workspace/study-session.mjs';
 import { assessment, contextFor } from '../research-core/review.mjs';
 import { answerQuestion } from '../src/answer.js';
-import { demoCase, caseURL, caseScope } from '../src/inquiry/cases.js';
+import { demoCase, caseURL, caseScope, exampleQuestion } from '../src/inquiry/cases.js';
 import { dependencies, dossierFor } from '../src/inquiry/evidence.js';
 import { distributeLibrary } from '../scripts/distribute-library.mjs';
 
@@ -49,6 +49,15 @@ test('До сборки проверяются ссылки протокола, 
   broken(c => c.study.hypotheses['carving-date'].parentId = 'world-record');
   broken(c => c.study.hypotheses.meaning.aliases.push(c.claims[0].question));
   broken(c => c.study.hypotheses.discovery.queries.pop());
+});
+
+test('Адрес примера открывает только подготовленный вопрос из публичного дела', () => {
+  const index = { demoCase:shigir.key, study:shigir.corpus.study, claims:() => shigir.corpus.claims };
+  assert.equal(exampleQuestion(index,'world-record'),'Это самая старая скульптура в мире?');
+  assert.equal(exampleQuestion(index,'wolf-selection'),'');
+  assert.equal(exampleQuestion(index,'__proto__'),'');
+  assert.equal(exampleQuestion({ ...index, localWorkspace:true },'world-record'),'');
+  assert.equal(exampleQuestion({ demoCase:'terminal' },'world-record'),'');
 });
 
 test('Ссылки на новое дело сохраняют префикс сайта и переключают изолированное хранилище', () => {

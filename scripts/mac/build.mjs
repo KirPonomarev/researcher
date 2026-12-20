@@ -22,7 +22,8 @@ const app = join(stage,'Ресерчер.app');
 const contents = join(app,'Contents');
 const res = join(contents,'Resources');
 const mac = join(contents,'MacOS');
-const version = JSON.parse(readFileSync('package.json')).version;
+const { version, macBuild } = JSON.parse(readFileSync('package.json'));
+if (!Number.isSafeInteger(macBuild) || macBuild < 1) throw new Error('Проверьте macBuild в package.json.');
 const dest = join(root,'.researcher/exports/Researcher-' + version + '-mac-arm64.zip');
 try {
   for (const dir of [mac, res, join(stage,'Researcher.iconset'), join(root,'.researcher/exports')]) mkdirSync(dir,{recursive:true});
@@ -33,7 +34,7 @@ try {
   <key>CFBundleIconFile</key><string>Researcher.icns</string>
   <key>CFBundleIdentifier</key><string>com.kirponomarev.researcher</string>
   <key>CFBundleShortVersionString</key><string>${version}</string>
-  <key>CFBundleVersion</key><string>8</string>
+  <key>CFBundleVersion</key><string>${macBuild}</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
@@ -54,7 +55,7 @@ try {
   }
   run('/usr/bin/codesign','--force','--sign','-',app);
   run('/usr/bin/codesign','--verify','--deep','--strict',app);
-  run('/usr/bin/ditto','-c','-k','--keepParent',app,join(stage,'app.zip'));
+  run('/usr/bin/ditto','-c','-k','--norsrc','--noextattr','--keepParent',app,join(stage,'app.zip'));
   renameSync(join(stage,'app.zip'),dest);
   console.log(dest,sha(readFileSync(dest)));
 } finally {

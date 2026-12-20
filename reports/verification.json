@@ -1,0 +1,201 @@
+{
+  "schema": "researcher.verification/1",
+  "version": "0.8.0",
+  "cases": [
+    {
+      "key": "wolves",
+      "dataSHA256": "9bdc832cdd060659dd56b8e43cc368fc9365ea5d9c6667d965bb4d35e9264f56",
+      "sources": 10,
+      "questions": [
+        {
+          "question": "Каких лосей волки выбирают чаще?",
+          "claim": "wolf-selection",
+          "verdict": "supported",
+          "passages": [
+            "hoy-2022/1",
+            "hoy-2022/2",
+            "hoy-2022/4"
+          ]
+        },
+        {
+          "question": "Улучшают ли волки здоровье популяции лосей?",
+          "claim": "herd-health",
+          "verdict": "limited",
+          "passages": [
+            "hoy-2022/3",
+            "hoy-2022/5",
+            "vucetich-2004/1"
+          ]
+        },
+        {
+          "question": "Сколько волков живёт на Марсе?",
+          "claim": null,
+          "hit": null
+        }
+      ],
+      "lab": {
+        "steps": 60,
+        "replayed": true,
+        "claims": [
+          {
+            "id": "sanitary-label",
+            "editorial": "undefined",
+            "recommendation": "undefined",
+            "references": 2
+          },
+          {
+            "id": "wolf-selection",
+            "editorial": "supported",
+            "recommendation": "supported",
+            "references": 3
+          },
+          {
+            "id": "herd-health",
+            "editorial": "limited",
+            "recommendation": "limited",
+            "references": 3
+          },
+          {
+            "id": "lung-parasite",
+            "editorial": "limited",
+            "recommendation": "limited",
+            "references": 6
+          },
+          {
+            "id": "wolf-manipulation",
+            "editorial": "unproven",
+            "recommendation": "unproven",
+            "references": 3
+          },
+          {
+            "id": "other-wolf-parasite",
+            "editorial": "supported",
+            "recommendation": "supported",
+            "references": 2
+          }
+        ]
+      }
+    },
+    {
+      "key": "shigir",
+      "dataSHA256": "0188d39345e704877d3e4aec9446d08d47e1679f025e6645b0ba0fc720d91666",
+      "sources": 7,
+      "questions": [
+        {
+          "question": "Это самая старая скульптура в мире?",
+          "claim": "world-record",
+          "verdict": "refuted",
+          "passages": [
+            "ulm-lion/1",
+            "terberger-2021/4",
+            "terberger-2021/3"
+          ]
+        },
+        {
+          "question": "Это самая старая деревянная скульптура в мире?",
+          "claim": "wood-record",
+          "verdict": "limited",
+          "passages": [
+            "terberger-2021/4",
+            "zhilin-2018/2",
+            "goettingen-2018/2",
+            "chairkina-2021/1"
+          ]
+        },
+        {
+          "question": "Сколько лет Шигирскому идолу?",
+          "claim": "carving-date",
+          "verdict": "limited",
+          "passages": [
+            "zhilin-2018/3",
+            "zhilin-2018/4",
+            "terberger-2021/3",
+            "chairkina-2021/1",
+            "savchenko-2024/3",
+            "sokm-2025/2"
+          ],
+          "exclusion": {
+            "root": "dataset:shigir-ams-2014",
+            "removed": [
+              "zhilin-2018/3",
+              "zhilin-2018/4",
+              "terberger-2021/3",
+              "savchenko-2024/3",
+              "sokm-2025/2"
+            ],
+            "remainingSupport": 0
+          }
+        },
+        {
+          "question": "Это изображение древнего бога?",
+          "claim": "meaning",
+          "verdict": "unproven",
+          "passages": [
+            "terberger-2021/2",
+            "terberger-2021/5",
+            "zhilin-2018/2"
+          ]
+        },
+        {
+          "question": "Где нашли Шигирского идола на Марсе?",
+          "claim": null,
+          "hit": "terberger-2021/1"
+        }
+      ],
+      "lab": {
+        "steps": 60,
+        "replayed": true,
+        "claims": [
+          {
+            "id": "carving-date",
+            "editorial": "limited",
+            "recommendation": "limited",
+            "references": 6
+          },
+          {
+            "id": "wood-record",
+            "editorial": "limited",
+            "recommendation": "limited",
+            "references": 4
+          },
+          {
+            "id": "world-record",
+            "editorial": "refuted",
+            "recommendation": "refuted",
+            "references": 3
+          },
+          {
+            "id": "discovery",
+            "editorial": "supported",
+            "recommendation": "supported",
+            "references": 4
+          },
+          {
+            "id": "object-shape",
+            "editorial": "supported",
+            "recommendation": "supported",
+            "references": 3
+          },
+          {
+            "id": "meaning",
+            "editorial": "unproven",
+            "recommendation": "unproven",
+            "references": 3
+          }
+        ]
+      }
+    },
+    {
+      "key": "terminal",
+      "dataSHA256": "dc8b1c6067eb1ac5fcb31d9c1356ccc93f3a2532754775180d95cc618b69b62d",
+      "sources": 16,
+      "questions": [
+        {
+          "question": "терминал",
+          "claim": null,
+          "hit": "release-v1/1"
+        }
+      ]
+    }
+  ]
+}

@@ -9,6 +9,14 @@ export function demoCase(url, catalog) {
   return !url.hash || url.hash === '#ask' ? catalog.defaultCase : catalog.legacyCase;
 }
 
+// Only public, predefined examples are addressable. Never interpret a URL
+// as free text or look up a question from a private workspace.
+export function exampleQuestion(index, id) {
+  if (index.localWorkspace || !index.demoCase || !index.study) return '';
+  const row = index.claims().find(claim => claim.id === id);
+  return row ? index.study.hypotheses?.[id]?.aliases?.[0] || row.question : '';
+}
+
 export function caseURL(href, local, id) {
   const url = new URL(href);
   url.searchParams.delete(local ? 'case' : 'workspace');
