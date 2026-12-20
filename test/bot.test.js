@@ -114,7 +114,8 @@ test('Привязка владельца только по секрету, чу
   await bot.accept(message('/start ' + code, 2, { chat:{ id:123, type:'group' } }));
   assert.equal(sent.length,0);
   await bot.accept(message('/start ' + code));
-  assert.equal(bot.tg.menu.length,11);
+  assert.equal(bot.tg.menu.length,12);
+  assert.deepEqual(bot.tg.menu[0],{command:'restart',description:'Перезапустить бота'});
   assert.ok(bot.tg.menu.some(item=>item.command==='archive'));
   await bot.accept(message('/search BILL',3,{ chat:{ id:234,type:'private' },from:{ id:234 } }));
   assert.equal(bot.state.get('owner'),123);
@@ -520,6 +521,27 @@ test('Приветствие показывает шесть функций по
     assert.ok(offset>=0 && length>0);
     return intro.slice(offset,offset+length);
   }),['Ресерчер',heading,...labels,'До 32 документов за одно исследование.']);
+});
+
+test('Перезапуск из меню повторяет приветствие без вызова модели, изменения истории и остановки наблюдения',async t=>{
+  const {bot,sent,calls}=fixture(t);
+  await bot.accept(message('/start'));
+  await bot.accept(message('/watch 15 Открытие выставки',2));
+  await bot.work();
+  await bot.deliver();
+  const jobs=bot.state.recent();
+  const requests=calls.length;
+  assert.equal(jobs[0].state,'ready');
+  assert.ok(jobs[0].result);
+  const before=sent.length;
+  await bot.accept(message('/restart@EditorialResearcherBot',3));
+  assert.equal(sent.length,before+1);
+  assert.equal(sent.at(-1).body,sent[0].body);
+  assert.deepEqual(sent.at(-1).entities,sent[0].entities);
+  assert.equal(sent.at(-1).buttons,undefined);
+  assert.equal(calls.length,requests);
+  assert.deepEqual(bot.state.recent(),jobs);
+  assert.equal(bot.state.recent(true).length,1);
 });
 
 test('Справка без кнопок, интервал выбирается отдельно',async t => {

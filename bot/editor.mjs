@@ -17,6 +17,7 @@ const prompts = {
   stop:'Укажите номер задания из /history.'
 };
 export const menu = Object.entries({
+  restart:'Перезапустить бота',
   check:'Проверить факт', search:'Найти первоисточники', research:'Разобрать гипотезу и возражения',
   chat:'Задать вопрос без веб-поиска', watch:'Выбрать интервал наблюдения',
   watches:'Показать активные темы', history:'Открыть последние отчёты', stop:'Остановить задачу по номеру',
@@ -26,7 +27,7 @@ export const menu = Object.entries({
 const help = [
   'Ресерчер',
   'Напишите вопрос или отправьте голосовое. Добавьте вопрос в подпись к фото или PDF до 20 МБ. Для мониторинга ленты укажите /watch 15 и ссылку на RSS или Atom.',
-  '/archive слова — поиск по сохранённым источникам без вызова модели',
+  '/restart — снова показать приветствие\n/archive слова — поиск по сохранённым источникам без вызова модели',
   '/check — проверить утверждение\n/search — найти материалы\n/research — углублённый разбор\n/chat — диалог без поиска',
   '/watch — выбрать интервал наблюдения\n/watches — активные темы\n/history — последние задания\n/stop номер — остановить\n/forget — удалить историю и остановить задачи',
   'Спросите «Как ты устроен?» или пришлите задачу. После сводки можно сказать «Найди научные статьи», «Оспорь вывод», «Покажи источники» или «Как ты это проверил?».',
@@ -290,6 +291,7 @@ export class Editor {
     let query = (parts ? parts[2] ?? '' : input).trim();
     if (fromChannel && !['check','research','search'].includes(cmd)) return;
     if (attached && cmd && !['chat','search','research','check','watch'].includes(cmd)) return send(help);
+    if (cmd === 'restart') return this.greet(owner);
     if (!parts && prev?.until && s.clock() > prev.until) return send(prev.photo?.pdf
       ? 'Пришлите PDF с вопросом ещё раз.' : prev.photo || prev.photoQuery
         ? 'Пришлите снимок с вопросом ещё раз.' : 'Выберите команду в меню ещё раз.');

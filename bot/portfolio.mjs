@@ -1,11 +1,15 @@
 import { mkdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { Editor } from './editor.mjs';
+import { sha } from '../scripts/workspace-primitives.mjs';
+import { Editor, menu } from './editor.mjs';
 import { BotState } from './state.mjs';
 import { Expenses } from './expenses.mjs';
 import { Visitors, stamp } from './visitors.mjs';
 import { administer, ownerMenu } from './administration.mjs';
 import { ServiceError } from './transport.mjs';
+
+const ownerMenuVersion = sha(JSON.stringify(ownerMenu));
+const guestMenuVersion = sha(JSON.stringify(menu));
 
 // One poller, one non-guest queue and one guest worker. Only open databases
 // for the addresses currently being served. No guest job ever enters the
@@ -27,10 +31,27 @@ export class Portfolio {
 
   async syncMenu() {
     const owner = this.state.get('owner');
-    if (!owner || (this.state.get('portfolio-menu') === owner && this.state.get('menu-reading') === 2)) return;
-    await this.tg.setCommands(owner,ownerMenu);
-    this.state.set('portfolio-menu',owner);
-    this.state.set('menu-reading',2);
+    if (!owner) return;
+    if (this.state.get('portfolio-menu') !== owner || this.state.get('menu-reading') !== ownerMenuVersion) {
+      await this.tg.setCommands(owner,ownerMenu);
+      this.state.set('portfolio-menu',owner);
+      this.state.set('menu-reading',ownerMenuVersion);
+    }
+    // Telegram keeps a separate command list per chat. Refresh existing
+    // invitations once when commands change, without sending a greeting.
+    if (!this.visitors.enabled || this.state.get('guest-menu') === guestMenuVersion) return;
+    const active = this.state.db.selectObjects(
+      'SELECT * FROM visitors WHERE retired=0 AND revoked IS NULL AND until_ms>?', [this.state.clock()]);
+    for (const row of active) {
+      if (!this.visitors.enabled) return;
+      try {
+        await this.session(row,editor => editor.tg.setCommands(editor.state.get('owner'),menu));
+      } catch (error) {
+        if (!(error instanceof ServiceError && error.permanent)) throw error;
+        console.warn('Telegram · меню гостя недоступно');
+      }
+    }
+    if (this.visitors.enabled) this.state.set('guest-menu',guestMenuVersion);
   }
   setEnabled(value) {
     this.visitors.enabled = value;

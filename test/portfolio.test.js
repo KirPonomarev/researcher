@@ -66,6 +66,47 @@ function fixture(t) {
     advance:ms => { now += ms; } };
 }
 
+test('Меню обновляется у владельца и действующего гостя один раз без рассылки',async t=>{
+  const {p,join,menus,sent,restart}=fixture(t);
+  await join(guest);
+  await join(other);
+  p.visitors.revoke(p.visitors.byChat(other).id);
+  p.state.set('portfolio-menu',owner);
+  p.state.set('menu-reading',2);
+  const before=sent.length;
+  menus.length=0;
+  const updated=restart();
+  await updated.syncMenu();
+  await updated.syncMenu();
+  await restart().syncMenu();
+  assert.deepEqual(menus.map(m=>m.to),[owner,guest]);
+  for (const {to,commands} of menus) {
+    assert.deepEqual(commands[0],{command:'restart',description:'Перезапустить бота'});
+    assert.equal(commands.some(c=>c.command==='stats'),to===owner);
+  }
+  assert.equal(sent.length,before);
+});
+
+test('Гостевой /restart показывает прежнее приветствие и не продлевает приглашение',async t=>{
+  const {p,command,join,advance,sent,calls,menus}=fixture(t);
+  await command(other,'/restart');
+  assert.equal(sent.length,0);
+  await join(guest);
+  const first=sent.at(-1);
+  const until=p.visitors.byChat(guest).until_ms;
+  assert.equal(menus.at(-1).commands[0].command,'restart');
+  advance(86400_000);
+  await command(guest,'/restart');
+  assert.equal(sent.at(-1).body,first.body);
+  assert.equal(sent.at(-1).to,guest);
+  assert.equal(p.visitors.byChat(guest).until_ms,until);
+  assert.equal(p.visitors.list(0)[0].total,0);
+  assert.equal(calls.length,0);
+  advance(week);
+  await command(guest,'/restart');
+  assert.match(sent.at(-1).body,/истекли/);
+});
+
 test('Вход доступен только человеку по ссылке в личном чате после привязки и открытия',async t => {
   const {p,command,click,menus,sent} = fixture(t);
   await command(guest,invite);
