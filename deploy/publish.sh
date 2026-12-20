@@ -5,19 +5,11 @@ set -euo pipefail
 host=${1:?Specify SSH alias}
 [[ "$host" =~ ^[[:alnum:]][[:alnum:]_.@-]*$ ]] || exit 1
 cd "$(dirname "$0")/.."
-pdf=(node_modules/pdfmake/{package.json,LICENSE,build/pdfmake.min.js,build/vfs_fonts.js})
-for asset in "${pdf[@]}"; do
-  [[ -s "$asset" ]] || { echo 'Missing PDF assets. Run npm ci --ignore-scripts first.' >&2; exit 1; }
-done
-node -e 'if (require("./node_modules/pdfmake/package.json").version !== require("./package.json").dependencies.pdfmake) process.exit(1)'
+bash deploy/package-bot.sh --check
 release=$(date -u +%Y%m%d-%H%M%S)-$(git rev-parse --short HEAD)
 ssh=(ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 "$host")
 "${ssh[@]}" 'set -e; test -x ~/researcher-bot/bin/node; test -x ~/researcher-bot/bin/ffmpeg; umask 077; mkdir ~/researcher-bot/releases/'"$release"
-export COPYFILE_DISABLE=1
-tar --format=ustar -cf - bot/*.mjs scripts/sqlite.mjs scripts/workspace-primitives.mjs research-core/desk/queue.mjs \
-    collector/*.mjs collector/guard.c collector/package.json collector/package-lock.json \
-    research-core/protocol.mjs deploy/researcher-bot.service test/bot.test.js test/portfolio.test.js test/expenses.test.js \
-    test/pdf.test.js "${pdf[@]}" |
+bash deploy/package-bot.sh |
   "${ssh[@]}" "set -e; umask 077; cd ~/researcher-bot/releases/$release; tar --no-same-owner -xf -"
 "${ssh[@]}" "set -e; cd ~/researcher-bot/releases/$release; sh -s" <<'REMOTE'
 set -eu

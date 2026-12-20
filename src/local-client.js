@@ -22,14 +22,18 @@ export async function loadCorpus() {
   if (document.querySelector('meta[name="researcher-mode"]')?.content === 'local') {
     return api('workspace');
   }
-  const url = new URL(location.href);
-  const name = demoCase(url);
-  url.searchParams.set('case', name);
-  history.replaceState(null, '', url);
-  const file = name === 'wolves' ? 'wolves.json' : 'demo.json';
-  const demo = await fetch(new URL('../data/' + file, import.meta.url));
-  if (!demo.ok) throw new Error('Не удалось загрузить демонстрационные материалы.');
-  return { ...await demo.json(), demoCase:name };
+  async function load(name) {
+    const response = await fetch(new URL('../data/' + encodeURIComponent(name), import.meta.url));
+    if (!response.ok) throw new Error('Не удалось загрузить демонстрационные материалы.');
+    return response.json();
+  }
+  const catalog = await load('catalog.json');
+  const key = demoCase(new URL(location.href), catalog);
+  const entry = catalog.cases.find(item => item.key === key);
+  const corpus = await load(entry.file);
+  if ((corpus.study?.id ?? null) !== entry.studyId) throw new Error('Дело не совпадает с каталогом.');
+  const caseOptions = catalog.cases.map(item => ({ id:item.key, title:item.label }));
+  return { ...corpus, demoCase:key, caseOptions };
 }
 
 export function asBase64(buffer) {

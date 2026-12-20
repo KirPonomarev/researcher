@@ -6,10 +6,10 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { WorkspaceCatalog } from '../scripts/workspace-catalog.mjs';
+import { WorkspaceCatalog } from '../research-core/workspace/workspace-catalog.mjs';
 import { researchApi } from '../scripts/research-api.mjs';
-import { fixturePorts, offlinePorts } from '../scripts/research-ports.mjs';
-import { sha } from '../scripts/workspace-primitives.mjs';
+import { fixturePorts, offlinePorts } from '../research-core/ports.mjs';
+import { sha } from '../research-core/storage/primitives.mjs';
 
 const title = 'Проверка датировки городской переправы';
 const study = { title, question: 'Когда открылась переправа?', scope: 'Муниципальные протоколы', protocol: ['Сверить даты'] };
@@ -17,7 +17,7 @@ const filing = {
   filename: 'bridge.txt', title: 'Протокол о переправе', publisher: 'Архив', published: '2026-01-19',
   original: Buffer.from('Запись о решении комиссии.\fПереправа открылась 19 января.').toString('base64')
 };
-const protocol = new URL('../scripts/local-workspace.mjs', import.meta.url).href;
+const protocol = new URL('../research-core/workspace/local-workspace.mjs', import.meta.url).href;
 
 function cleanCatalog(t) {
   const directory = mkdtempSync(join(tmpdir(), 'researcher-lifecycle-'));

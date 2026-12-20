@@ -1,4 +1,4 @@
-import { now, WorkspaceError } from '../scripts/workspace-primitives.mjs';
+import { now, WorkspaceError } from './storage/primitives.mjs';
 import { hash } from './protocol.mjs';
 import { instructions, localReviewer, validateResponse } from './review.mjs';
 

@@ -184,7 +184,8 @@ export class ResearchIndex {
     const excerpt = source?.pages.find(item => item.page === page);
     if (!excerpt) return null;
     const { title, publisher, published, received, version, digest, url, coverage, artifact } = source;
-    return { sourceId: id, title, publisher, published, received, version, digest, coverage, artifact, ...excerpt, url: excerpt.url ?? url };
+    return { sourceId:id, title, publisher, published, publicationPrecision:source.publicationPrecision,
+      received, version, digest, coverage, artifact, ...excerpt, url:excerpt.url ?? url };
   }
 
   close() {

@@ -53,9 +53,8 @@ export function mountShell({ dialog, openDialog, navigate, choose, engine, goToW
       const row = ways.find(w => w[0]===id);
       return `<button data-view="${id}">${icon(row[2])}${brief[id]}</button>`;
     }).join('') + `<button data-shell="directory">${icon('menu')}Ещё</button>`;
-    if (local) {
-      node('#new-case').hidden = node('#workspace-switch').hidden = false;
-    } else node('#case-name').textContent = engine().case.title;
+    node('#workspace-switch').hidden = false;
+    node('#new-case').hidden = !local;
   }
 
   function paint(view, counts) {
@@ -82,12 +81,10 @@ export function mountShell({ dialog, openDialog, navigate, choose, engine, goToW
     }));
     links.push({title:'Добавить источник', action:'import', symbol:'file'},
       {title:'Как пользоваться',action:'guide',symbol:'help'});
-    if (engine().localWorkspace) {
-      links.push({title:'Новое дело',action:'create-workspace',symbol:'plus'});
-      for (const option of node('#workspace-picker').options) {
-        links.push({ title:option.text, subtitle:option.selected ? 'Открытое дело' : 'Перейти к делу',
-          workspace:option.value, symbol:'folder' });
-      }
+    if (engine().localWorkspace) links.push({title:'Новое дело',action:'create-workspace',symbol:'plus'});
+    for (const option of node('#workspace-picker').options) {
+      links.push({ title:option.text, subtitle:option.selected ? 'Открытое дело' : 'Перейти к делу',
+        workspace:option.value, symbol:'folder' });
     }
     const index = quick ? records(engine()) : [];
     openDialog(`<div class="palette"><h2 id="dialog-title">${quick?'Поиск по базе':'Все разделы'}</h2>

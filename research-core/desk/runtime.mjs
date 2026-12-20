@@ -2,7 +2,7 @@ import { readFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ResearchIndex } from '../../src/engine.js';
-import { database, LocalWorkspace, WorkspaceError } from '../../scripts/local-workspace.mjs';
+import { database, LocalWorkspace, WorkspaceError } from '../workspace/local-workspace.mjs';
 import { submitCheck, executeCheck } from '../checks.mjs';
 import { DeskQueue } from './queue.mjs';
 import { planCommand, examples } from './intake.mjs';

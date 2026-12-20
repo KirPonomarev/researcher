@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { sha } from '../scripts/workspace-primitives.mjs';
+import { sha } from '../research-core/storage/primitives.mjs';
 
 const dayMs = 86_400_000;
 export const guestDays = 30;

@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { WorkspaceError } from '../../scripts/workspace-primitives.mjs';
-import { hash } from '../protocol.mjs';
+import { hash, WorkspaceError } from '../storage/primitives.mjs';
 
 // Each commit advances the cursor, saves the judgment and enqueues the reply together.
 // Only the holder of a live lease may commit. Never hold a SQLite lock across an await.

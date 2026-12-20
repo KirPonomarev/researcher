@@ -1,3 +1,4 @@
+import { designLabels as designs } from './research-designs.js';
 import { collection } from './collection.js';
 import { icon } from './workbench.js';
 import { esc, action } from './views.js';
@@ -5,7 +6,6 @@ import { stances, verdicts } from './study.js';
 import { sensitivity } from './sensitivity.js';
 
 const roleNames = { researcher: 'Исследователь', skeptic: 'Критик', methodologist: 'Методолог', synthesis: 'Синтез', arbiter: 'Арбитр' };
-const designs = { definition: 'Определение', observation: 'Наблюдение', proxy: 'Косвенный показатель', mechanism: 'Причинный механизм' };
 const stages = { pending: 'В очереди', running: 'Выполняется', interrupted: 'Прерван', blocked: 'Остановлен', waiting: 'Нужен повтор', completed: 'Завершён' };
 const materials = { original: 'Оригинал', note: 'Редакционная заметка', ocr: 'Распознано', metadata: 'Карточка каталога' };
 const steps = { define: 'Уточнить определение', search: 'Найти данные', reconcile: 'Разобрать противоречие', review: 'Передать редактору' };

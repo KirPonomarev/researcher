@@ -69,6 +69,46 @@ try {
     }
   }
 
+  async function checkCaseSwitch(portable) {
+    const param = portable ? 'case' : 'workspace';
+    const original = new URL(page.url()).searchParams.get(param);
+    const target = portable ? 'shigir' : 'shigir-idol';
+    const switchTo = async id => {
+      await click(`#ask-nav [data-action="select-workspace"][data-id="${id}"]`);
+      await page.waitForURL(url => url.searchParams.get(param) === id);
+      await el('#question').waitFor();
+      assert.equal(await el('#workspace-picker').inputValue(),id);
+    };
+    await switchTo(target);
+    assert.equal(await page.locator('[data-ask="recall"]').count(),0);
+    const ask = async (text, expected) => {
+      await el('#question').fill(text);
+      await el('#question').press('Enter');
+      await el('#answer-title').filter({ hasText:expected }).waitFor();
+    };
+    await ask('Сколько лет Шигирскому идолу?','Ограниченные основания');
+    assert.match(await el('#ask-answer').innerText(),/9600.*10 100/);
+    await click('.ask-citations button');
+    await el('.source-text').filter({hasText:'9600'}).waitFor();
+    assert.equal(await el('.source-footer a').getAttribute('href'),'https://doi.org/10.15184/aqy.2018.48');
+    await page.keyboard.press('Escape');
+    await checkLayout('ask-shigir');
+    await ask('Это изображение древнего бога?','Недостаточно данных');
+    await ask('Это самая старая статуя в мире?','Опровергнуто');
+    assert.match(await el('#ask-answer').innerText(),/Человекольва/);
+    await ask('Это самая старая деревянная скульптура в мире?','Ограниченные основания');
+    await page.setViewportSize({width:1272,height:798});
+    await el('#view-root').focus();
+    await page.mouse.move(1260,30);
+    await capture(portable ? 'static-shigir' : 'shigir');
+    await switchTo(original);
+    assert.equal(await page.locator('[data-ask="recall"]').count(),0);
+    await switchTo(target);
+    assert.equal(await page.locator('.ask-under [data-ask="recall"]').count(),4);
+    await switchTo(original);
+    await page.setViewportSize({width:1440,height:990});
+  }
+
   async function checkInquiry(portable) {
     await el('#question').waitFor();
     const question = 'Каких лосей волки выбирают чаще?';
@@ -161,6 +201,7 @@ try {
   await click('.ask-theme');
   assert.equal(await el('html').getAttribute('data-theme'),'light');
   await checkInquiry(false);
+  await checkCaseSwitch(false);
   await click('[data-ask="example"]');
   assert.match(await el('#answer-title').textContent(),/определения/);
   await click('.ask-citations button');
@@ -414,9 +455,10 @@ try {
       if (!empty) {
         await page.goto(origin);
         await checkInquiry(true);
+        await checkCaseSwitch(true);
         await el('#question').fill('Волк — санитар леса?');
         await el('#question').press('Enter');
-        await click('#ask-nav a');
+        await click('#ask-nav [data-action="select-workspace"][data-id="terminal"]');
         await el('#question').waitFor();
         assert.equal(new URL(page.url()).searchParams.get('case'),'terminal');
         assert.equal(await page.locator('[data-ask="recall"]').count(),0);

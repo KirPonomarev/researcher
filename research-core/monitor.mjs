@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { day, now, text, WorkspaceError } from '../scripts/workspace-primitives.mjs';
+import { day, now, text, WorkspaceError } from './storage/primitives.mjs';
 import { branches, hash } from './protocol.mjs';
 import { candidate, europePMC, queryFor } from './discovery.mjs';
 

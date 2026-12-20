@@ -1,4 +1,4 @@
-import { day, now, text, WorkspaceError } from '../scripts/workspace-primitives.mjs';
+import { day, now, text, WorkspaceError } from './storage/primitives.mjs';
 import { branches, capture, corpusVersion, decompose, hash, planFor, protocol } from './protocol.mjs';
 import { ModelRouter, limitsFor } from './model-router.mjs';
 import { contextFor, panel, validateResponse } from './review.mjs';

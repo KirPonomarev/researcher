@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { mkdirSync, readFileSync, statSync, renameSync, writeFileSync } from 'node:fs';
-import { sha } from '../scripts/workspace-primitives.mjs';
+import { sha } from '../research-core/storage/primitives.mjs';
 import { BotState } from './state.mjs';
 import { telegram, deepseek, ServiceError } from './transport.mjs';
 import { Editor } from './editor.mjs';

@@ -1,4 +1,4 @@
-import { sha } from '../scripts/workspace-primitives.mjs';
+import { sha } from '../research-core/storage/primitives.mjs';
 import { research, formatReport } from './research.mjs';
 import { actions, progress, welcome, welcomeEntities, intervalPicker, periods, asksAboutBot, toolkit } from './guide.mjs';
 import { reading, summary, pages } from './reading.mjs';

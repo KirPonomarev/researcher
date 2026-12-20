@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { WorkspaceError } from '../../scripts/workspace-primitives.mjs';
+import { WorkspaceError } from '../storage/primitives.mjs';
 import { hash } from '../protocol.mjs';
 import { examples } from './intake.mjs';
 

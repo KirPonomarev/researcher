@@ -64,8 +64,10 @@ export function contents(engine,ui) {
       ${row('Источники','data-view="sources"',size)}
       ${local ? row('Мониторинг','data-view="monitor"') : row('Досье','data-view="dossier"')}
       <div class="ask-tools">
-        ${local ? row('Лаборатория','data-view="lab"',engine.claims().length) :
-        `<a href="?case=${engine.demoCase==='wolves'?'terminal':'wolves'}#ask">${engine.demoCase==='wolves'?'Северный терминал':'Волк и лось'}</a>`}
+        ${local ? row('Лаборатория','data-view="lab"',engine.claims().length) : ''}
+        ${(engine.otherCases || []).slice(0,3).map(item =>
+          row(item.label || item.title, `data-action="select-workspace" data-id="${esc(item.id)}" title="Открыть дело «${esc(item.title)}»"`,'↗')).join('')}
+        ${local ? row('Новое дело','data-action="create-workspace"','+') : ''}
         <button type="button" class="ask-theme" data-ask="theme"><span class="to-dark">Тёмная тема</span><span class="to-light">Светлая тема</span></button>
         ${row('Все разделы','class="ask-menu" data-shell="directory" aria-haspopup="dialog"','…')}
       </div>

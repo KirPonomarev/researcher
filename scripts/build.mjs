@@ -1,5 +1,5 @@
-import { prepareSeed } from './seed-corpus.mjs';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { distributeLibrary } from './distribute-library.mjs';
+import { readLibrary } from '../research-core/workspace/case-library.mjs';
 import { cp, mkdir, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,13 +17,13 @@ const ocrCoreFiles = [
   'tesseract-core-relaxedsimd-lstm.wasm.js', 'LICENSE'
 ];
 
+const library = readLibrary();
 await rm(out, { recursive: true, force: true });
 await Promise.all(['sqlite', 'ocr/core', 'ocr/lang'].map(directory =>
   mkdir(join(out, 'vendor', directory), { recursive: true })));
 await Promise.all([
   ...['index.html', 'styles.css', 'src'].map(name =>
     cp(join(root, name), join(out, name), { recursive: true })),
-  cp(join(root, 'data/demo.json'), join(out, 'data/demo.json')),
   ...sqliteFiles.map(name => cp(join(sqlite, name), join(out, 'vendor/sqlite', name))),
   cp(join(pdf, 'build/pdf.min.mjs'), join(out, 'vendor/pdf.mjs')),
   cp(join(pdf, 'build/pdf.worker.min.mjs'), join(out, 'vendor/pdf.worker.mjs')),
@@ -41,13 +41,4 @@ await Promise.all([
   ))
 ]);
 
-// Allowlist the publishable case. Never include a live SQLite database, user
-// exports, operational scripts or bot state in GitHub Pages.
-const wolfCase = JSON.parse(readFileSync(join(root, 'data/wolves.json'), 'utf8'));
-await mkdir(join(out, 'data/artifacts'), { recursive: true });
-const prepared = prepareSeed(wolfCase, join(root, 'data/artifacts'), (source, bytes) => {
-  if (source.artifact !== 'hoy-2022.pdf') throw new Error('Вне списка публичных оригиналов.');
-  writeFileSync(join(out, 'data/artifacts', source.artifact), bytes);
-});
-writeFileSync(join(out, 'data/wolves.json'), JSON.stringify(prepared));
-await cp(join(root, 'data/artifacts/README.md'), join(out, 'data/artifacts/README.md'));
+distributeLibrary(library, join(out, 'data'));

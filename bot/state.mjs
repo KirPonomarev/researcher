@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import { database } from '../scripts/sqlite.mjs';
+import { database } from '../research-core/storage/sqlite.mjs';
 import { DeskQueue } from '../research-core/desk/queue.mjs';
 
 // Display series for each private queue. Never use these as usage metrics,

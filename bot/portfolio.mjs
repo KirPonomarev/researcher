@@ -1,6 +1,6 @@
 import { mkdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { sha } from '../scripts/workspace-primitives.mjs';
+import { sha } from '../research-core/storage/primitives.mjs';
 import { Editor, menu } from './editor.mjs';
 import { photoOf } from './photos.mjs';
 import { BotState } from './state.mjs';

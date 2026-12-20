@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { WorkspaceCatalog } from '../scripts/workspace-catalog.mjs';
-import { exportBackup } from '../scripts/workspace-backup.mjs';
+import { WorkspaceCatalog } from '../research-core/workspace/workspace-catalog.mjs';
+import { exportBackup } from '../research-core/workspace/workspace-backup.mjs';
 import { candidate, europePMC } from '../research-core/discovery.mjs';
 import { hash } from '../research-core/protocol.mjs';
 
@@ -130,7 +130,7 @@ test('архив версии 1 без таблиц лаборатории от�
 
 test('подключаемый адаптер возвращает предложения с курсором, повторный ответ не удваивает очередь',async t=>{
   const { w } = open(t);
-  const { ResearchPorts } = await import('../scripts/research-ports.mjs');
+  const { ResearchPorts } = await import('../research-core/ports.mjs');
   const port = 'telegram-discovery';
   const ask = {question:'Новые сообщения',consent:true};
   await assert.rejects(w.bridge.poll(port,ask),/выключен/);

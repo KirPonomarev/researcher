@@ -66,7 +66,7 @@ export function laboratoryUI({ root, dialog, engine, render, view, navigate, ope
     form.querySelector('[data-consent]').hidden = !remote;
     form.elements.consent.required = remote;
     form.querySelector('[data-rerun]').hidden = remote || !periodic;
-    form.elements.query.placeholder = remote ? (form.elements.route.value === 'search' ? 'moose predation' : '15232731') : 'Например, остеоартроз';
+    form.elements.query.placeholder = remote ? (form.elements.route.value === 'search' ? 'Поисковые слова на английском' : '15232731') : 'Ключевое слово или фраза';
     form.querySelector('button').textContent = periodic ? 'Включить' : 'Искать';
   }
 

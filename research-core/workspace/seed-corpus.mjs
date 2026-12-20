@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { sha } from './workspace-primitives.mjs';
+import { sha } from '../storage/primitives.mjs';
 
 // Both the static demo and the local workspace must bind extracted pages to
 // the exact same original. Never mutate the caller's seed across openings.

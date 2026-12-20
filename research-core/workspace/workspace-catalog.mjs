@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { migrateBibliography } from './study-migrations.mjs';
 import { LocalWorkspace } from './local-workspace.mjs';
 import { restoreBackup, validateBackup } from './workspace-backup.mjs';
-import { day, text, WorkspaceError } from './workspace-primitives.mjs';
+import { day, text, WorkspaceError } from '../storage/primitives.mjs';
 
 const validId = /^[a-z0-9][a-z0-9-]{0,71}$/;
 const descriptorName = 'workspace.json';
-const seedId = 'wolf-moose-evidence';
 
 function settings(input) {
   const title = text(input.title, 180, 'название');
@@ -34,19 +34,27 @@ function emptyCorpus(id, input) {
 
 export class WorkspaceCatalog {
   #opened = new Map();
-  constructor({ directory, seedDirectory = join(directory, 'wolf-study'), seedCorpus, artifacts, router, ports, lookup }) {
+  constructor({ directory, seedDirectory, seedCorpus, seeds = seedCorpus ? [seedCorpus] : [], labels = new Map(), artifacts, router, ports, lookup }) {
     this.dependencies = { router, ports, lookup };
     this.root = join(directory, 'studies');
-    this.seedDirectory = seedDirectory;
-    this.seedCorpus = seedCorpus;
+    this.seeds = new Map();
+    for (const corpus of seeds) {
+      const id = corpus.study.id;
+      if (!validId.test(id) || this.seeds.has(id)) throw new WorkspaceError('Повтор или ошибка в идентификаторе исследования.');
+      // Preserve the location used before multiple studies were supported.
+      const storage = id === 'wolf-moose-evidence' ? seedDirectory ?? join(directory, 'wolf-study')
+        : join(directory, 'seeded', id);
+      this.seeds.set(id, { corpus, directory:storage, label:labels.get(id) });
+    }
     this.artifacts = artifacts;
     mkdirSync(this.root, { recursive: true, mode: 0o700 });
   }
 
   descriptors() {
-    const seed = this.seedCorpus ? [{ id: seedId, title: this.seedCorpus.study.title, question: this.seedCorpus.study.question, seeded: true }] : [];
+    const seed = Array.from(this.seeds, ([id, { corpus:{ study }, label }]) =>
+      ({ id, title:study.title, label, question:study.question, seeded:true }));
     const others = readdirSync(this.root, { withFileTypes: true })
-      .filter(entry => entry.isDirectory() && validId.test(entry.name) && entry.name !== seedId)
+      .filter(entry => entry.isDirectory() && validId.test(entry.name) && !this.seeds.has(entry.name))
       .flatMap(entry => {
         const path = join(this.root, entry.name, descriptorName);
         if (!existsSync(path)) return [];
@@ -57,14 +65,15 @@ export class WorkspaceCatalog {
   }
 
   open(requested) {
-    const id = requested || (this.seedCorpus ? seedId : this.descriptors()[0]?.id);
+    const id = requested || this.seeds.keys().next().value || this.descriptors()[0]?.id;
     if (!id || !validId.test(id)) throw new WorkspaceError('Исследование не найдено.', 404);
     if (this.#opened.has(id)) return this.#opened.get(id);
-    const seed = id === seedId && this.seedCorpus;
-    const directory = seed ? this.seedDirectory : join(this.root, id);
+    const seed = this.seeds.get(id);
+    const directory = seed?.directory ?? join(this.root, id);
     const path = join(directory, descriptorName);
     if (!seed && !existsSync(path)) throw new WorkspaceError('Исследование не найдено.', 404);
-    const corpus = seed ? this.seedCorpus : JSON.parse(readFileSync(path, 'utf8'));
+    const corpus = seed?.corpus ?? JSON.parse(readFileSync(path, 'utf8'));
+    if (corpus.study.id !== id) throw new WorkspaceError('Опись относится к другому исследованию.', 409);
     const workspace = new LocalWorkspace({ directory, corpus, artifacts: this.artifacts, workspaceId: id, ...this.dependencies });
     this.#opened.set(id, workspace);
     return workspace;
@@ -88,6 +97,9 @@ export class WorkspaceCatalog {
     }
     corpus.study.snapshot = payload.study.snapshot ?? corpus.study.snapshot;
     corpus.case.snapshotDate = payload.case?.snapshotDate ?? corpus.case.snapshotDate;
+    for (const key of ['description','subtitle']) {
+      if (typeof payload.case?.[key] === 'string') corpus.case[key] = payload.case[key].slice(0,2000);
+    }
     corpus.case.defaultQuery = typeof payload.case?.defaultQuery === 'string' ? payload.case.defaultQuery.slice(0, 256) : '';
     corpus.case.leadEntity = typeof payload.case?.leadEntity === 'string' ? payload.case.leadEntity.slice(0, 100) : '';
     const counts = this.#prepare(id, corpus, validated);
@@ -102,7 +114,7 @@ export class WorkspaceCatalog {
       try {
         if (backup) {
           counts = restoreBackup(workspace, backup);
-          workspace.correctSeedSite();
+          migrateBibliography(workspace);
           if (!workspace.verify().ok) throw new WorkspaceError('Восстановленное дело не прошло проверку.');
         }
         writeFileSync(join(stage, descriptorName), JSON.stringify(corpus, null, 2) + '\n', { mode: 0o600, flag: 'wx' });

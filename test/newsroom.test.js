@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { researchApi } from '../scripts/research-api.mjs';
-import { sha } from '../scripts/workspace-primitives.mjs';
+import { sha } from '../research-core/storage/primitives.mjs';
 import { Newsroom } from '../research-core/desk/runtime.mjs';
 import { examples } from '../research-core/desk/intake.mjs';
 import { fixtureWorker, inspectEnvelope } from '../research-core/desk/isolation.mjs';

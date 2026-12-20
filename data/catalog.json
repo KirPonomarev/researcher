@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "defaultCase": "wolves",
+  "legacyCase": "terminal",
+  "cases": [
+    {
+      "key": "wolves",
+      "label": "Волк и лось",
+      "file": "wolves.json",
+      "studyId": "wolf-moose-evidence",
+      "artifacts": [
+        "hoy-2022.pdf"
+      ]
+    },
+    {
+      "key": "shigir",
+      "label": "Шигирский идол",
+      "file": "shigir.json",
+      "studyId": "shigir-idol",
+      "artifacts": []
+    },
+    {
+      "key": "terminal",
+      "label": "Северный терминал",
+      "file": "demo.json",
+      "studyId": null,
+      "artifacts": []
+    }
+  ]
+}

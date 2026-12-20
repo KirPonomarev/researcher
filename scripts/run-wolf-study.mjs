@@ -9,7 +9,9 @@ if (origin.protocol !== 'http:' || origin.hostname !== '127.0.0.1') {
 const directory = fileURLToPath(new URL('../.researcher/wolf-study/exports/', import.meta.url));
 
 async function post(path, body) {
-  const response = await fetch(new URL('/api/' + path, origin), {
+  const url = new URL('/api/' + path, origin);
+  url.searchParams.set('workspace', 'wolf-moose-evidence');
+  const response = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body)

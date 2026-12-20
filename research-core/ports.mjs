@@ -1,4 +1,4 @@
-import { WorkspaceError, sha, text } from './workspace-primitives.mjs';
+import { WorkspaceError, sha, text } from './storage/primitives.mjs';
 
 /**
  * Research ports return proposals. The workspace owns review, evidence, and publication.

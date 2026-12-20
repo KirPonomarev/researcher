@@ -1,6 +1,10 @@
 import { sensitivity } from '../sensitivity.js';
 import { stances, verdicts } from '../study.js';
 
+export function publicationDate(source) {
+  return source.publicationPrecision === 'year' ? source.published?.slice(0,4) : source.published;
+}
+
 // Keep three identities distinct: displayed publication, cited passage and
 // underlying data. An erratum can be a second publication on the same data.
 export function dossierFor(engine, query, claim) {
@@ -13,7 +17,7 @@ export function dossierFor(engine, query, claim) {
     if (!sources.has(ref.sourceId)) {
       sources.set(ref.sourceId,{
         number:sources.size + 1, id:ref.sourceId, title:page.title, publisher:page.publisher,
-        published:page.published, version:page.version, digest:page.digest, doi:ref.doi,
+        published:publicationDate(page), version:page.version, digest:page.digest, doi:ref.doi,
         coverage:page.coverage, passages:[]
       });
     }

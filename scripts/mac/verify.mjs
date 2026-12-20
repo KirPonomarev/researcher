@@ -32,11 +32,20 @@ try {
   assert.match(await (await fetch(origin)).text(), /researcher-mode/);
   assert.match(await (await fetch(origin + '/desk')).text(), /Пульт журналиста/);
   assert.equal((await call('v1/desk')).mode, 'local-demo');
-  const data = await call('workspace');
-  assert.equal(data.claimRows.length,6);
-  const run = await call('runs',{});
-  assert.equal(run.state,'completed',run.error);
-  assert.ok((await call('runs/' + run.id + '/replay',{})).matched);
+  const studies = (await call('workspaces')).filter(row => row.seeded);
+  assert.ok(studies.some(item => item.id === 'shigir-idol'));
+  assert.ok(studies.some(item => item.id === 'wolf-moose-evidence'));
+  let steps = 0;
+  for (const study of studies) {
+    const query = '?workspace=' + encodeURIComponent(study.id);
+    const data = await call('workspace' + query);
+    assert.equal(data.workspace.id,study.id);
+    const run = await call('runs' + query,{});
+    assert.equal(run.state,'completed',run.error);
+    assert.equal(run.result.length,data.claimRows.length);
+    assert.ok((await call('runs/' + run.id + '/replay' + query,{})).matched);
+    steps += run.receipts.length;
+  }
   const created = await call('workspaces',{ title:'Тест оригинала',question:'Читается ли PDF?' });
   const doc = await call('intake?workspace=' + created.id,{filename:'test.pdf',title:'Проверка',publisher:'Тест',published:'2022-01-01',
     original:readFileSync('data/artifacts/hoy-2022.pdf').toString('base64')});
@@ -49,7 +58,7 @@ try {
   processHandle.stdin.end();
   assert.equal((await exit)[0],0);
   await assert.rejects(fetch(origin));
-  console.log('Mac · подпись, окно WebKit, вопрос со ссылками, 6 тезисов, ' + run.receipts.length + ' шагов, воспроизведение, 9 страниц PDF и остановка проверены.');
+  console.log('Mac · подпись, окно WebKit, вопрос со ссылками, исследований ' + studies.length + ', ' + steps + ' шагов, воспроизведение, 9 страниц PDF и остановка проверены.');
 } finally {
   if (processHandle && processHandle.exitCode === null) processHandle.kill();
   rmSync(folder,{recursive:true,force:true});

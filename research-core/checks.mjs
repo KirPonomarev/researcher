@@ -1,4 +1,4 @@
-import { text, WorkspaceError } from '../scripts/workspace-primitives.mjs';
+import { text, WorkspaceError } from './storage/primitives.mjs';
 
 const requestOrigin = 'check-api/v1';
 const limits = { rounds: 2, calls: 50, budget: 0 };

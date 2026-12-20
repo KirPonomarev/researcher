@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { now, WorkspaceError } from '../scripts/workspace-primitives.mjs';
+import { now, WorkspaceError } from './storage/primitives.mjs';
 import { hash } from './protocol.mjs';
 
 export const labTables = ['lab_protocols','lab_runs','lab_steps','lab_decisions'];

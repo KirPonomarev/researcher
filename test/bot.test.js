@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sha } from '../scripts/workspace-primitives.mjs';
+import { sha } from '../research-core/storage/primitives.mjs';
 import { Editor } from '../bot/editor.mjs';
 import { pages, reading, requestedFile, requestedPage } from '../bot/reading.mjs';
 import { formatReport, verifyReport } from '../bot/research.mjs';

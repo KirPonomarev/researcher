@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
-import { decodeTextPages, maxExtractedText } from '../src/text-extraction.js';
-import { WorkspaceError, day, digestPattern, now, putOriginal, sha, text, validDate } from './workspace-primitives.mjs';
+import { decodeTextPages, maxExtractedText } from '../../src/text-extraction.js';
+import { WorkspaceError, day, digestPattern, now, putOriginal, sha, text, validDate } from '../storage/primitives.mjs';
 
 const leaseDuration = 150_000;
 const extractorVersion = 'pdfjs6.5-tesseract7-utf8-v1';

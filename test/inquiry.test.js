@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import initSqlite from '@sqlite.org/sqlite-wasm';
 import { ResearchIndex } from '../src/engine.js';
 import { StudyIndex } from '../src/study.js';
-import { prepareSeed } from '../scripts/seed-corpus.mjs';
+import { prepareSeed } from '../research-core/workspace/seed-corpus.mjs';
 import { answerQuestion } from '../src/answer.js';
 import { changeNote, connectHistory, historyLimit, reduceHistory } from '../src/inquiry/history.js';
 import { caseScope, demoCase, importKey, scopedImports } from '../src/inquiry/cases.js';
@@ -30,7 +30,8 @@ function open(t) {
 }
 
 test('Вход по старой ссылке сохраняет демо терминала, выбор дела имеет приоритет',()=>{
-  const read = path=>demoCase(new URL(path,'https://example.test/researcher/'));
+  const catalog=JSON.parse(readFileSync(new URL('../data/catalog.json',import.meta.url)));
+  const read = path=>demoCase(new URL(path,'https://example.test/researcher/'),catalog);
   assert.equal(read(''),'wolves');
   assert.equal(read('#ask'),'wolves');
   assert.equal(read('#timeline'),'terminal');

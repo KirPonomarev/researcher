@@ -12,6 +12,7 @@
   display:grid;grid-template-columns:24.1ch minmax(0,58ch);column-gap:3.28ch;
   align-items:start;padding:3.90em 1.8ch 5em;max-width:114ch;margin:auto
 }
+.ask-sheet .ask-summary{white-space:pre-line}
 .ask-page :is(h1,h2,h3){font:inherit;letter-spacing:inherit;color:var(--ink)}
 .ask-page :is(h1,.ask-brand){font-weight:700}
 .ask-page :is(h2,h3,#question,#ask-form label,.ask-actions button[aria-expanded=true]){

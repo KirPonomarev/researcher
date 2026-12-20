@@ -1,4 +1,4 @@
-import { sha } from '../scripts/workspace-primitives.mjs';
+import { sha } from '../research-core/storage/primitives.mjs';
 import { ServiceError } from './transport.mjs';
 import { clean, prose, canonical, collection, visualLeads, compareDocuments, pdfDocument } from './sources.mjs';
 import { photoStatus } from './photos.mjs';

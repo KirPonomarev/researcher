@@ -1,6 +1,6 @@
 {
   "name": "researcher",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,13 +11,14 @@
     "demo:newsroom": "node scripts/demo-newsroom.mjs",
     "bot": "node bot/main.mjs",
     "test:bot": "node --test test/bot.test.js test/portfolio.test.js test/expenses.test.js test/pdf.test.js",
+    "study": "node scripts/run-study.mjs",
     "evaluate": "node scripts/evaluate.mjs",
     "demo:check": "node scripts/demo-check.mjs",
     "test:ui": "npm run build && node scripts/ui-check.mjs",
     "test:mac": "node scripts/mac/verify.mjs",
     "mac": "npm run build && node scripts/mac/build.mjs",
     "verify:demo": "npm run build && node scripts/verify-demo.mjs",
-    "verify": "npm test && npm run evaluate && npm run demo:check && npm run demo:newsroom && node scripts/accept-local.mjs && npm run verify:demo && node scripts/ui-check.mjs",
+    "verify": "npm test && npm run evaluate && npm run study -- --check && npm run demo:check && npm run demo:newsroom && node scripts/accept-local.mjs && npm run verify:demo && node scripts/ui-check.mjs",
     "test": "node --test"
   },
   "engines": {

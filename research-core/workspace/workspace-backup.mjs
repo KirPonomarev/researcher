@@ -1,6 +1,6 @@
-import { WorkspaceError, digestPattern, now, putOriginal, sha } from './workspace-primitives.mjs';
-import { labTables } from '../research-core/ledger.mjs';
-import { monitorTables } from '../research-core/monitor.mjs';
+import { WorkspaceError, digestPattern, now, putOriginal, sha } from '../storage/primitives.mjs';
+import { labTables } from '../ledger.mjs';
+import { monitorTables } from '../monitor.mjs';
 
 export const backupLimit = 64 * 1024 * 1024;
 const format = 'researcher-workspace';

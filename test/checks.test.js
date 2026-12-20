@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { researchApi } from '../scripts/research-api.mjs';
-import { WorkspaceCatalog } from '../scripts/workspace-catalog.mjs';
+import { WorkspaceCatalog } from '../research-core/workspace/workspace-catalog.mjs';
 
 const seedCorpus = JSON.parse(readFileSync(new URL('../data/wolves.json', import.meta.url), 'utf8'));
 

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { LocalWorkspace } from '../scripts/local-workspace.mjs';
+import { LocalWorkspace } from '../research-core/workspace/local-workspace.mjs';
 
 const corpus = JSON.parse(readFileSync(new URL('../data/wolves.json', import.meta.url), 'utf8'));
 const artifacts = fileURLToPath(new URL('../data/artifacts/', import.meta.url));

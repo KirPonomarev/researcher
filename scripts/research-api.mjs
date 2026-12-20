@@ -1,6 +1,6 @@
-import { WorkspaceError } from './workspace-primitives.mjs';
-import { backupLimit, exportBackup } from './workspace-backup.mjs';
-import { fixturePorts, offlinePorts } from './research-ports.mjs';
+import { WorkspaceError } from '../research-core/storage/primitives.mjs';
+import { backupLimit, exportBackup } from '../research-core/workspace/workspace-backup.mjs';
+import { fixturePorts, offlinePorts } from '../research-core/ports.mjs';
 import { executeCheck, getCheck, submitCheck } from '../research-core/checks.mjs';
 
 async function input(request, maxBytes = 14_500_000) {

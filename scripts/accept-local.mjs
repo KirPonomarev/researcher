@@ -1,10 +1,11 @@
+import { runStudy } from '../research-core/workspace/study-session.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { WorkspaceCatalog } from './workspace-catalog.mjs';
-import { exportBackup } from './workspace-backup.mjs';
-import { fixturePorts, offlinePorts } from './research-ports.mjs';
+import { WorkspaceCatalog } from '../research-core/workspace/workspace-catalog.mjs';
+import { exportBackup } from '../research-core/workspace/workspace-backup.mjs';
+import { fixturePorts, offlinePorts } from '../research-core/ports.mjs';
 
 const studyQuestion = 'Когда открылась переправа?';
 const args = process.argv.slice(2);
@@ -52,13 +53,24 @@ try {
     reasoning: 'Точная дата открытия указана во втором фрагменте оригинала.',
     actor: 'Сценарий приёмки', evidence: [{ sourceId: source.id, page: 2, stance: 'supports', note: 'Дата напечатана прямо.' }]
   });
-  const report = workspace.publish();
+  workspace.lab.savePlan(claim.id, {
+    version:0, title:'Дата открытия', design:'observation',
+    alternative:'В газете могла появиться дата решения об открытии.',
+    test:'Сверить акт ввода и сообщение о первом рейсе.',
+    queries:['открылась','решение','января']
+  });
+  const { summary, report } = await runStudy(workspace, { issue:true });
+  assert.equal(summary.targets.length,1);
+  assert.equal(summary.targets[0].recommendation,'supported');
+  assert.ok(summary.replayed);
   const backup = exportBackup(workspace);
   const restored = catalog.restore(backup);
   const recovered = catalog.open(restored.id);
   assert.equal(recovered.report(report.id).digest, report.digest);
   assert.equal(recovered.index.citation(source.id, 2).text, 'Переправа открылась 19 января.');
   assert.ok(recovered.verify().ok);
+  assert.ok((await recovered.lab.replay(summary.run)).matched);
+  assert.equal(recovered.lab.summary().branches[0].plan.title,'Дата открытия');
   assert.ok(offlinePorts.status().every(port => !port.enabled));
   const candidates = await Promise.all(offlinePorts.status().map(({ id }) =>
     fixturePorts.run(id, { workspaceId: descriptor.id, question: studyQuestion, sourceIds: [source.id] })
@@ -68,6 +80,7 @@ try {
     acceptedAt: new Date().toISOString(), scope: 'Синтетическое самостоятельное исследование во временной папке',
     openedEmpty: true, pages: job.manifest.total, attemptStates: workspace.intakeList()[0].attempts.map(row => row.state),
     claimRevision: report.snapshot.claims[0].revision,
+    laboratory: { steps:summary.steps, replayed:summary.replayed, replayedAfterRestore:true },
     citation: { sourceId: source.id, page: 2, originalSha256: source.digest },
     report: { id: report.id, sha256: report.digest, restoredSha256: recovered.report(report.id).digest },
     archiveSha256: backup.sha256,

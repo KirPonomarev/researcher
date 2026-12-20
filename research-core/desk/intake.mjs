@@ -1,4 +1,4 @@
-import { WorkspaceError, text } from '../../scripts/workspace-primitives.mjs';
+import { WorkspaceError, text } from '../storage/primitives.mjs';
 import { hash } from '../protocol.mjs';
 
 export const examples = {

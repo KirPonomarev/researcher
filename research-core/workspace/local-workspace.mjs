@@ -1,16 +1,18 @@
+import { bindWorkspace, migrateBibliography } from './study-migrations.mjs';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, existsSync, readdirSync } from 'node:fs';
 import { prepareSeed } from './seed-corpus.mjs';
 import { join } from 'node:path';
-import { database } from './sqlite.mjs';
-import { ResearchIndex } from '../src/engine.js';
-import { StudyIndex, stances, verdicts } from '../src/study.js';
+import { database } from '../storage/sqlite.mjs';
+import { ResearchIndex } from '../../src/engine.js';
+import { reportMarkdown } from './report.mjs';
+import { StudyIndex } from '../../src/study.js';
 
 import { IntakeLedger } from './intake-ledger.mjs';
-import { Laboratory } from '../research-core/laboratory.mjs';
-import { Monitor } from '../research-core/monitor.mjs';
-import { ProposalBridge } from '../research-core/bridge.mjs';
-import { blankOrDate, day as today, digestPattern, now as stamp, putOriginal, sha, text, WorkspaceError } from './workspace-primitives.mjs';
+import { Laboratory } from '../laboratory.mjs';
+import { Monitor } from '../monitor.mjs';
+import { ProposalBridge } from '../bridge.mjs';
+import { blankOrDate, day as today, digestPattern, now as stamp, putOriginal, sha, text, WorkspaceError } from '../storage/primitives.mjs';
 
 export { WorkspaceError };
 
@@ -45,39 +47,26 @@ export class LocalWorkspace {
     this.directory = directory;
     this.blobs = join(directory, 'originals');
     mkdirSync(this.blobs, { recursive: true, mode: 0o700 });
-    this.corpus = prepareSeed(corpus, artifacts, (source, bytes) => putOriginal(this.blobs, source.digest, bytes));
     const db = database(join(directory, 'research.sqlite'));
-    if (db.selectValue('PRAGMA user_version') > 3) {
+    try {
+      bindWorkspace(db, workspaceId);
+      this.corpus = prepareSeed(corpus, artifacts, (source, bytes) => putOriginal(this.blobs, source.digest, bytes));
+      const initialize = !db.selectValue("SELECT name FROM sqlite_schema WHERE name = 'sources'");
+      this.index = new ResearchIndex(null, this.corpus, { db, initialize });
+      this.study = new StudyIndex(this.index, this.corpus.study, this.corpus.claims, {
+        sources: this.corpus.sources, links: this.corpus.sourceRelations
+      });
+      db.exec(operationsSchema);
+      this.ledger = new IntakeLedger(this.index, this.blobs, digest => this.original(digest), { clock });
+      this.lab = new Laboratory(this, { clock, router });
+      this.monitor = new Monitor(this, { clock, lookup });
+      this.bridge = new ProposalBridge(this, ports);
+      migrateBibliography(this);
+      db.exec('PRAGMA user_version = 3');
+    } catch (error) {
       db.close();
-      throw new WorkspaceError('Эта папка требует более новой версии приложения.', 409);
+      throw error;
     }
-    const initialize = !db.selectValue("SELECT name FROM sqlite_schema WHERE name = 'sources'");
-    this.index = new ResearchIndex(null, this.corpus, { db, initialize });
-    this.study = new StudyIndex(this.index, this.corpus.study, this.corpus.claims, {
-      sources: this.corpus.sources, links: this.corpus.sourceRelations
-    });
-    db.exec(operationsSchema);
-    this.ledger = new IntakeLedger(this.index, this.blobs, digest => this.original(digest), { clock });
-    this.lab = new Laboratory(this, { clock, router });
-    this.monitor = new Monitor(this, { clock, lookup });
-    this.bridge = new ProposalBridge(this, ports);
-    this.correctSeedSite();
-    db.exec('PRAGMA user_version = 3');
-  }
-
-  correctSeedSite() {
-    // Correct only the two known seed records. Released reports and frozen
-    // evidence retain their original bytes and historical group names.
-    this.index.db.transaction(() => {
-      for (const [sourceId, doi] of [['joly-2004','10.1007/s00442-004-1633-0'],['joly-erratum-2005','10.1007/s00442-004-1802-1']]) {
-        const old = 'joly-messier-saskatchewan-moose';
-        const row = this.index.db.selectObject('SELECT * FROM study_bibliography WHERE sourceId=? AND doi=? AND datasetKey=?', [sourceId,doi,old]);
-        if (!row) continue;
-        this.index.write('UPDATE study_bibliography SET datasetKey=? WHERE sourceId=?', ['joly-messier-quebec-moose', sourceId]);
-        this.study.logAction({ kind: 'cataloged', actor: 'Миграция 3', sourceId,
-          note: 'Исправлена метка ' + old + '. В таблице 1 указан Квебек. Саскачеван относится к университету авторов. DOI 10.1007/s00442-004-1802-1.' });
-      }
-    });
   }
 
   bundle(asOf = '') {
@@ -253,44 +242,4 @@ export class LocalWorkspace {
   close() {
     this.index.close();
   }
-}
-
-function reportMarkdown({ study, asOf, manifest, claims, runs, reviews, discovery }, created, digest) {
-  const inline = value => String(value ?? '').replace(/[\\`*_{}\[\]<>#!|]/g, '\\$&');
-  const line = value => inline(value).replace(/[\r\n]+/g, ' ');
-  const quote = value => String(value ?? '').split('\n').map(part => '> ' + inline(part)).join('\n');
-  const lines = [
-    '# ' + line(study.title), line(study.question), line(study.scope),
-    'Выпуск ' + created + ' · Срез ' + (asOf || 'на момент выпуска'),
-    'SHA-256 снимка · `' + digest + '`',
-    '## Как проверяли', ...study.protocol.map(step => '- ' + line(step)),
-    '## Утверждения и основания'
-  ];
-  for (const claim of claims) {
-    lines.push('### ' + line(claim.statement), '**' + verdicts[claim.verdict] + '** · редакция ' + claim.revision,
-      quote(claim.reasoning));
-    for (const ref of claim.evidence) {
-      lines.push('- **' + stances[ref.stance] + '** · ' + line(ref.title) + ' · ' + line(ref.label) +
-        ' · версия ' + ref.version + ' · группа ' + line(ref.independenceGroup),
-        quote(ref.note), quote(ref.text),
-        ref.url ? 'Источник · ' + line(ref.url) : '');
-    }
-  }
-  if (reviews.length) lines.push('## Принятые проверки лаборатории');
-  for (const review of reviews) {
-    lines.push('### ' + line(review.plan.title), 'Запуск ' + line(review.runId) + ' · SHA-256 `' + review.signature + '`',
-      'Альтернатива · ' + line(review.plan.alternative), 'Следующая проверка · ' + line(review.result.next),
-      ...review.result.concerns.map(item => '- ' + line(item)),
-      ...review.searches.map(search => '- Поиск «' + line(search.query) + '» · ' + search.hits.length + ' фрагм.'));
-  }
-  if (discovery.length) lines.push('## Поиск новых публикаций', ...discovery.map(event =>
-    '- ' + line(event.route) + ' · ' + line(event.query) + ' · ' + line(event.occurredAt) +
-    (event.error ? ' · ' + line(event.error) : ' · просмотрено ' + event.screened + ' · новых ' + event.added)));
-  lines.push('## Ограничения', ...study.limitations.map(item => '- ' + line(item)),
-    '## Снимок корпуса', ...manifest.map(item => '- ' + line(item.id) + ' · версия ' +
-      item.version + ' · SHA-256 текста `' + item.projectionSha256 + '`' +
-      (item.artifactSha256 ? ' · SHA-256 оригинала `' + item.artifactSha256 + '`' : '')),
-    '## Журнал поиска', ...runs.map(run => '- ' + line(run.searchedAt) + ' · ' + line(run.query) +
-      ' · ' + run.hits.length + ' фрагментов' + (run.asOf ? ' · срез ' + run.asOf : '')));
-  return lines.filter(Boolean).join('\n\n') + '\n';
 }

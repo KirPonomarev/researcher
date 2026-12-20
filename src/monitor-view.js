@@ -53,7 +53,7 @@ export function monitorView(data, discovery = '') {
     <form data-labform="discover" class="lab-query">
       <div class="lab-search"><label class="field">Где искать<select name="route" data-lab-field="route">
         ${Object.entries(routes).filter(([id]) => id !== 'feed').map(([id, name]) => `<option value="${id}"${discovery && id === 'search' ? ' selected' : ''}>${name}</option>`).join('')}</select></label>
-        <label class="field">Запрос или PMID<input name="query" value="${esc(discovery)}" maxlength="256" placeholder="Например, остеоартроз" required></label>
+        <label class="field">Запрос или PMID<input name="query" value="${esc(discovery)}" maxlength="256" placeholder="Ключевое слово или фраза" required></label>
         <label class="field">Повторять<select name="intervalMin"><option value="0">Один раз</option>
           <option value="15">Каждые 15 минут</option><option value="60">Каждый час</option>
           <option value="360">Каждые 6 часов</option><option value="1440">Каждый день</option></select></label>

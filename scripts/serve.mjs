@@ -14,9 +14,9 @@ let catalog;
 let researchApi;
 let newsroom, desk;
 if (research) {
-  const [{ WorkspaceCatalog }, api, corpus] = await Promise.all([
-    import('./workspace-catalog.mjs'), import('./research-api.mjs'),
-    readFile(new URL('../data/wolves.json', import.meta.url), 'utf8').then(JSON.parse)
+  const [{ WorkspaceCatalog }, api, { readLibrary }] = await Promise.all([
+    import('../research-core/workspace/workspace-catalog.mjs'), import('./research-api.mjs'),
+    import('../research-core/workspace/case-library.mjs')
   ]);
   researchApi = api.researchApi;
   const root = process.env.RESEARCHER_HOME ?? process.env.RESEARCHER_WORKSPACE ?? fileURLToPath(new URL('../.researcher/', import.meta.url));
@@ -25,16 +25,18 @@ if (research) {
   const deskPath = join(directory, 'newsroom');
   newsroom = () => desk ??= new Newsroom(deskPath);
   if (presentation || existsSync(join(deskPath, 'desk.sqlite'))) newsroom();
+  const library = process.env.RESEARCHER_EMPTY === '1' ? { seeds:[] } : readLibrary();
   catalog = new WorkspaceCatalog({
-    directory, seedCorpus: process.env.RESEARCHER_EMPTY === '1' ? null : corpus,
+    directory, seeds: library.seeds,
+    labels: new Map(library.entries?.map(item => [item.studyId, item.label])),
     seedDirectory: presentation ? undefined : process.env.RESEARCHER_WORKSPACE,
-    artifacts: fileURLToPath(new URL('../data/artifacts/', import.meta.url))
+    artifacts: library.artifacts
   });
 }
 const types = {
   '.html': 'text/html;charset=utf-8', '.css': 'text/css;charset=utf-8',
   '.mjs': 'application/javascript;charset=utf-8', '.js': 'application/javascript;charset=utf-8',
-  '.json': 'application/json;charset=utf-8', '.wasm': 'application/wasm', '.png': 'image/png', '.svg': 'image/svg+xml'
+  '.json': 'application/json;charset=utf-8', '.pdf': 'application/pdf', '.wasm': 'application/wasm', '.png': 'image/png', '.svg': 'image/svg+xml'
 };
 
 const server = createServer(async (request, response) => {

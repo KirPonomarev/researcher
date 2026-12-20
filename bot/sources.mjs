@@ -1,4 +1,4 @@
-import { sha } from '../scripts/workspace-primitives.mjs';
+import { sha } from '../research-core/storage/primitives.mjs';
 import { ServiceError } from './transport.mjs';
 
 export const clean = value => typeof value === 'string' ? value.replace(/\s+/gu, ' ').trim() : '';

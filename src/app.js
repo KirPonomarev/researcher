@@ -1,7 +1,7 @@
-import { StudyIndex } from './study.js';
-import { caseScope, importKey, scopedImports } from './inquiry/cases.js';
+import { publicationDate } from './inquiry/evidence.js';
+import { connectPicker, openIndex } from './inquiry/library.js';
+import { caseURL, caseScope, importKey, scopedImports } from './inquiry/cases.js';
 import initSqlite from '../vendor/sqlite/index.mjs';
-import { ResearchIndex } from './engine.js';
 import { openStorage } from './storage.js';
 import { extractPages, inspectFile } from './import.js';
 import { esc, sourceDialog, views } from './views.js';
@@ -50,7 +50,6 @@ const view = () => {
 };
 const today = () => new Date().toISOString().slice(0, 10);
 let scope;
-const workspaceParam = () => new URL(location.href).searchParams.get('workspace');
 const workspaceState = () => ({
   draft: state.draft, draftTitle: state.draftTitle, draftNote: state.draftNote, reports: state.reports
 });
@@ -221,26 +220,7 @@ function goToWorkspace(id) {
     announce('Дождитесь сохранения текущего импорта.');
     return;
   }
-  const url = new URL(location.href);
-  url.searchParams.set('workspace', id);
-  url.hash = 'ask';
-  location.assign(url);
-}
-
-async function loadWorkspaces() {
-  const current = { id: workspaceId, title: engine.study?.title || engine.case.title };
-  const fill = items => {
-    const values = items.some(item => item.id === workspaceId) ? items : [current, ...items];
-    workspacePicker.replaceChildren(...values.map(item => new Option(item.title, item.id)));
-    workspacePicker.value = workspaceId;
-    workspacePicker.disabled = values.length < 2;
-  };
-  fill([current]);
-  try {
-    fill(await api('workspaces'));
-  } catch (error) {
-    announce('Не удалось загрузить список дел. ' + error.message);
-  }
+  location.assign(caseURL(location.href, localWorkspace, id));
 }
 
 function invalidateOverview() {
@@ -312,6 +292,16 @@ function openGuide() {
         <li>Выпустите досье. В журнале сохранятся состояние корпуса, свидетельства и выполненные запросы.</li>
       </ol>
       <p>Документы и версии исследования хранятся на этом Mac. Ссылки «Публикация» ведут к внешним источникам.</p>`);
+    return;
+  }
+  if (engine.study) {
+    openDialog(`<h2 id="dialog-title">Как пользоваться</h2>
+      <p>${esc(engine.case.description)}</p><ol class="guide-list">
+        <li>Выберите готовый вопрос или введите свой. Без однозначного совпадения вы увидите фрагменты документов.</li>
+        <li>Откройте ссылку под ответом. Проверьте происхождение выписки и адрес публикации.</li>
+        <li>В разделе «Устойчивость» исключите группу связанных работ. В «Отчёте» можно скачать результат.</li>
+        <li>В оглавлении можно сменить дело. Вопросы, импорт и черновики сохраняются отдельно для каждого дела в этом браузере.</li>
+      </ol>`);
     return;
   }
   openDialog(`<h2 id="dialog-title">Как пользоваться</h2>
@@ -490,9 +480,9 @@ function original(id) {
     return;
   }
   const lines = [
-    source.title, localWorkspace ? (source.coverage ?? 'Редакционная выписка') : 'Вымышленный документ для демонстрации',
+    source.title, engine.study ? (source.coverage || 'Редакционная выписка') : 'Вымышленный документ для демонстрации',
     source.publisher, source.url ?? '',
-    'Опубликован ' + source.published + ' · Версия ' + source.version,
+    (source.published ? 'Опубликован ' + publicationDate(source) : 'Дата публикации не указана') + ' · Версия ' + source.version,
     ...source.pages.map(page => page.label + '\n\n' + page.text)
   ];
   download(source.id + '.txt', new Blob([lines.join('\n\n')], { type: 'text/plain;charset=utf-8' }));
@@ -547,7 +537,7 @@ function exportReport(id) {
     ...report.items.map((item, i) => [
       `### ${i + 1}. ${inline(item.title)}`,
       `${inline(item.publisher)} · ${inline(item.label)} · версия ${item.version}`,
-      `Опубликован ${item.published} · поступил ${item.received} · источник ${inline(item.sourceId)}`,
+      `Опубликован ${publicationDate(item) || '—'} · поступил ${item.received} · источник ${inline(item.sourceId)}`,
       item.digest ? 'SHA-256 · ' + item.digest : '',
       item.method === 'ocr' ? 'Машинное распознавание текста. Сверьте выдержку с оригиналом.' : '',
       protectedLines(item.text)
@@ -817,7 +807,7 @@ document.addEventListener('click', event => {
     case 'jump': choose('jump',id); break;
     case 'guide': openGuide(); break;
     case 'create-workspace': if (localWorkspace && !importBusy) openDialog(workspaceForm()); break;
-    case 'select-workspace': if (localWorkspace) goToWorkspace(id); break;
+    case 'select-workspace': goToWorkspace(id); break;
     case 'create-claim': if (localWorkspace && (!state.asOf || ['lab','ask'].includes(view()))) openDialog(claimForm()); break;
     case 'log-action': if (localWorkspace) openDialog(journalForm(engine.sources().map(source => engine.source(source.id)), claimRows, '')); break;
     case 'link-source': if (localWorkspace) openDialog(lineageForm(engine.sources())); break;
@@ -856,7 +846,7 @@ document.addEventListener('click', event => {
 
 document.addEventListener('change', event => {
   const input = event.target;
-  if (input === workspacePicker && localWorkspace) {
+  if (input === workspacePicker) {
     goToWorkspace(input.value);
     return;
   }
@@ -932,15 +922,12 @@ async function start() {
       root.innerHTML = welcomeView(corpus.workspaces || []);
       return;
     }
-    engine = new ResearchIndex(sqlite, corpus);
-    engine.localWorkspace = localWorkspace;
-    engine.demoCase = corpus.demoCase;
+    engine = openIndex(sqlite, corpus);
     storage = database;
+    workspaceId = await connectPicker(workspacePicker, engine, corpus, announce);
     if (localWorkspace) {
       claimRows = corpus.claimRows ?? [];
-      workspaceId = corpus.workspace?.id || workspaceParam() || corpus.study.id;
       state.localResearch = true;
-      engine.study = corpus.study;
       engine.claims = ({ asOf } = {}) => asOf ? historicalClaims(asOf) : claimRows;
       laboratory = laboratoryUI({ root, dialog, engine: () => engine, render, view, navigate, openDialog,
         announce, download,
@@ -953,21 +940,8 @@ async function start() {
           invalidateOverview();
         }
       });
-      if (!workspaceParam()) {
-        const url = new URL(location.href);
-        url.searchParams.set('workspace', workspaceId);
-        window.history.replaceState(null, '', url);
-      }
-      void loadWorkspaces();
-    } else if (corpus.study) {
-      // Scientific demo: the same schema and editorial decisions, entirely
-      // in the browser. No local server capabilities are advertised.
-      const study = new StudyIndex(engine, corpus.study, corpus.claims, {
-        sources:corpus.sources, links:corpus.sourceRelations
-      });
-      claimRows = study.claims();
-      engine.study = corpus.study;
-      engine.claims = () => claimRows;
+    } else {
+      claimRows = engine.claims?.() ?? [];
     }
     scope = caseScope(corpus, workspaceId);
     await questions.connect(storage, scope, engine);
@@ -997,7 +971,7 @@ async function start() {
   } catch (error) {
     appStatus.textContent = 'Ошибка загрузки';
     root.innerHTML = '<div class="empty"><h1>Не удалось открыть «Ресерчер»</h1><p>' + esc(error.message) +
-      '</p><p>Обновите страницу. При локальном запуске проверьте, что приложение открыто через сервер.</p></div>';
+      '</p><p><a href="./">Вернуться к стартовому делу</a></p></div>';
   }
 }
 

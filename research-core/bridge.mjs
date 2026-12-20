@@ -1,5 +1,5 @@
-import { offlinePorts } from '../scripts/research-ports.mjs';
-import { now, text, WorkspaceError } from '../scripts/workspace-primitives.mjs';
+import { offlinePorts } from './ports.mjs';
+import { now, text, WorkspaceError } from './storage/primitives.mjs';
 import { candidate } from './discovery.mjs';
 import { hash } from './protocol.mjs';
 

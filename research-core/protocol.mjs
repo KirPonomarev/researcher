@@ -1,7 +1,8 @@
-import { sha, text, WorkspaceError } from '../scripts/workspace-primitives.mjs';
+import { designLabels } from '../src/research-designs.js';
+import { hash, sha, text, WorkspaceError } from './storage/primitives.mjs';
 
-export const hash = value => sha(JSON.stringify(value));
-export const designs = ['observation', 'definition', 'proxy', 'mechanism'];
+export { hash };
+export const designs = Object.keys(designLabels);
 const stop = /^(котор|может|влияет|каки|изменя|почему|среди|более|этот|после|когда|можно|гипот|есть|эта|what|with|does|this|from|that)/iu;
 
 function terms(str) {

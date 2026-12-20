@@ -1,4 +1,4 @@
-import { sha, WorkspaceError } from '../../scripts/workspace-primitives.mjs';
+import { sha, WorkspaceError } from '../storage/primitives.mjs';
 
 // Offline boundary. No path supplied by a collector is ever opened on the host.
 // A digest is an integrity check only. No raw fields or model-generated copy

@@ -1,8 +1,10 @@
+import { distributeLibrary } from '../distribute-library.mjs';
+import { readLibrary } from '../../research-core/workspace/case-library.mjs';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, renameSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import { sha } from '../workspace-primitives.mjs';
+import { sha } from '../../research-core/storage/primitives.mjs';
 
 if (process.platform !== 'darwin' || process.arch !== 'arm64') throw new Error('Сборка требует macOS на Apple Silicon.');
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -31,7 +33,7 @@ try {
   <key>CFBundleIconFile</key><string>Researcher.icns</string>
   <key>CFBundleIdentifier</key><string>com.kirponomarev.researcher</string>
   <key>CFBundleShortVersionString</key><string>${version}</string>
-  <key>CFBundleVersion</key><string>7</string>
+  <key>CFBundleVersion</key><string>8</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
@@ -40,11 +42,11 @@ try {
   run('/usr/bin/swift','scripts/mac/Icon.swift',join(stage,'Researcher.iconset'));
   run('/usr/bin/iconutil','-c','icns',join(stage,'Researcher.iconset'),'-o',join(res,'Researcher.icns'));
   run('/usr/bin/tar','-xzf',archive,'--strip-components','1','-C',res,runtime+'/bin/node',runtime+'/LICENSE');
-  for (const name of ['dist','data','research-core','src','package.json','node_modules/@napi-rs/canvas',
+  distributeLibrary(readLibrary(), join(res,'data'), { native:true });
+  for (const name of ['dist','research-core','src','package.json','node_modules/@napi-rs/canvas',
     'node_modules/@napi-rs/canvas-darwin-arm64','node_modules/pdfjs-dist/legacy/build/pdf.mjs',
     'node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs','node_modules/pdfjs-dist/package.json','node_modules/pdfjs-dist/LICENSE',
-    ...['serve','seed-corpus','sqlite','local-workspace','workspace-primitives','workspace-catalog','workspace-backup','research-api','research-ports','intake-ledger']
-      .map(s => 'scripts/' + s + '.mjs')]) {
+    'scripts/serve.mjs','scripts/research-api.mjs']) {
     cpSync(name, join(res,name),{recursive:true});
   }
   for (const path of ['bin/node','node_modules/@napi-rs/canvas-darwin-arm64/skia.darwin-arm64.node']) {

@@ -1,4 +1,4 @@
-import { sha, text, WorkspaceError } from '../scripts/workspace-primitives.mjs';
+import { sha, text, WorkspaceError } from './storage/primitives.mjs';
 
 const plain = (value, n) => String(value ?? '').replaceAll('&lt;', '<').replaceAll('&gt;', '>')
   .replace(/<\/?[a-z][^>]*>/giu, ' ').replaceAll('&amp;', '&').replace(/\s+/gu, ' ').trim().slice(0, n);

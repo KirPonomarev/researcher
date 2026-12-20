@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { LocalWorkspace } from './local-workspace.mjs';
+import { LocalWorkspace } from '../research-core/workspace/local-workspace.mjs';
 import { contextFor, localReviewer, validateResponse } from '../research-core/review.mjs';
 import { sensitivity } from '../src/sensitivity.js';
 

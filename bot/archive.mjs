@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { sha } from '../scripts/workspace-primitives.mjs';
+import { sha } from '../research-core/storage/primitives.mjs';
 import { randomBytes } from 'node:crypto';
 import { readdirSync,statSync,statfsSync } from 'node:fs';
 import { join } from 'node:path';

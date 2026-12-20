@@ -5,6 +5,7 @@ import { join } from 'node:path';
 export const now = () => new Date().toISOString();
 export const day = () => now().slice(0, 10);
 export const sha = value => createHash('sha256').update(value).digest('hex');
+export const hash = value => sha(JSON.stringify(value));
 export const digestPattern = /^[a-f0-9]{64}$/;
 export class WorkspaceError extends Error {
   constructor(message, status = 400) {

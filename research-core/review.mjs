@@ -1,3 +1,4 @@
+import { designLimits } from '../src/research-designs.js';
 import { influentialRoots } from '../src/sensitivity.js';
 
 export const instructions = {
@@ -17,7 +18,9 @@ export function contextFor(packet, item, role, round, prior = []) {
   const gaps = prior.flatMap(reply => [reply.next, ...reply.concerns]).join(' ').toLowerCase();
   const admitted = passages.filter(p => !p.followup || (round > 1 && p.followup.some(term => gaps.includes(term))));
   return {
-    instruction: instructions[role], study: packet.question, scope: packet.scope,
+    instruction: role === 'methodologist' && Object.hasOwn(designLimits, plan.design)
+      ? designLimits[plan.design] : instructions[role],
+    study: packet.question, scope: packet.scope,
     question, statement, horizon, plan, passages: admitted,
     links: links.map(({ sourceId, targetId, relation }) => ({ sourceId, targetId, relation })),
     annotations: blind ? [] : refs.map(({ key, stance, roots, status }) => ({ key, stance, roots, status })),
@@ -32,6 +35,7 @@ function outOfScope(plan, passage) {
 
 function issuesFor({ horizon, plan, passages, annotations, statement, links }) {
   const risks = [];
+  if (Object.hasOwn(designLimits, plan.design)) risks.push(designLimits[plan.design]);
   if (!horizon) risks.push('Не определены границы применимости.');
   if (plan.design === 'definition') risks.push('Сначала задайте измеряемый показатель.');
   if (plan.design === 'proxy') risks.push('Измерен косвенный показатель. Требуется прямое измерение исхода.');
@@ -69,7 +73,8 @@ export function assessment(input) {
   else if (disputed) verdict = 'limited';
   else if (substantive(contrary) && !causal && plan.design === 'observation') verdict = 'refuted';
   else if (supporting.length) {
-    verdict = causal || plan.design === 'proxy' || !substantive(supporting) ? 'limited' : 'supported';
+    verdict = causal || plan.design === 'proxy' || Object.hasOwn(designLimits, plan.design) ||
+      !substantive(supporting) ? 'limited' : 'supported';
   }
   const action = verdict === 'undefined' ? 'define' : disputed ? 'reconcile' :
     ['unproven','limited'].includes(verdict) ? 'search' : 'review';
