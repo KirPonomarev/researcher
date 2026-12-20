@@ -104,7 +104,7 @@ export function compareDocuments(docs) {
   });
 }
 
-export function collection({ query, question, visual, kind, ds, memo, signal, collector, academic, attachment, direct }) {
+export function collection({ query, question, visual, kind, ds, memo, signal, collector, academic, wayback, attachment, direct }) {
   const documents = [], queries = [];
   const trace={duplicates:0,unavailable:false};
   if(attachment) documents.push(attachment);
@@ -149,16 +149,17 @@ export function collection({ query, question, visual, kind, ds, memo, signal, co
       }
     }
     repeats.forEach(add);
-    if (collector && !further && (deep || kind==='watch' || links.size && /https?:\/\//i.test(query))) {
+    if (collector && !further && (deep || academic || wayback || kind==='watch' || links.size && /https?:\/\//i.test(query))) {
       const urls=[...links.keys()].filter(url=>!urlsWithSecrets(url)).slice(0,4);
+      const archive=!!urls[0] && (wayback || /архив|первоисточник|удал[её]н|wayback|original publication/i.test(query));
       const results=await memo('catalogues-v1',async ()=>{
         try {
           const hints=[question,...phrases].join(' ').slice(0,2500);
-          const found=await collector.harvest({urls,hints,watch:kind==='watch',
-            academic:deep && academic,archive:/архив|первоисточник|удал[её]н|wayback|original publication/i.test(query)},signal);
+          const found=await collector.harvest({urls,hints,watch:kind==='watch',academic,archive},signal);
           return found.map(r=>candidate(r,hints,limit)).filter(r=>r?.text);
         } catch { signal.throwIfAborted(); return null; }
       });
+      trace.requested=[...(academic?['Crossref','OpenAlex']:[]),...(archive?['Wayback Machine']:[])];
       if(!results) trace.unavailable=true;
       if(results?.length) {
         const search=new Map(links);

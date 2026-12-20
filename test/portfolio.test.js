@@ -405,3 +405,23 @@ test('Ответ о возможностях доступен только по�
   assert.equal(f.sent.at(-1).buttons,undefined);
   assert.equal(count,1);
 });
+
+test('Короткие команды привязаны к чату, до первого отчёта и после удаления export не выполняется',async t=>{
+  const f=fixture(t);
+  await f.join(guest);
+  await f.join(other);
+  await f.command(guest,'Тема одного гостя');
+  await f.work();
+  await f.deliver();
+  for(const id of [owner,other]) {
+    await f.command(id,'Пришли TXT');
+    assert.match(f.sent.at(-1).body,/history/);
+  }
+  assert.equal(f.documents.length,0);
+  await f.command(guest,'Пришли TXT');
+  assert.equal(f.documents.length,1);
+  assert.equal(f.documents[0].to,guest);
+  await f.command(guest,'/forget ПОДТВЕРЖДАЮ');
+  await f.command(guest,'Сделай PDF');
+  assert.equal(f.documents.length,1);
+});

@@ -18,8 +18,17 @@ const planPrompt = 'Подготовь план проверки запроса.
   '"alternatives":["до трёх запасных фраз на случай пустой выдачи"],"academic":"для научных тем короткие публичные термины на английском без личных данных, иначе пусто","mode":"deep","watch":false}. ' +
   'Если нужна проверка, новости, свежие данные или источники, выбирай mode=deep и составь поисковые фразы. ' +
   'watch=true только при прямой просьбе следить за темой.';
+const toolPrompt = ' Добавь поле tools — массив из нужных действий. science запускает поиск в Crossref и OpenAlex, ' +
+  'для него обязательно задай academic. wayback проверяет архивную копию первой публичной ссылки. ' +
+  'Веб-поиск и обход страниц выполняются автоматически. Для scientific=true обязательно подбери научные публикации, ' +
+  'для kind=challenge ищи сильнейшие опровержения и конкурирующие объяснения. Запросы формируй по исходной теме, учитывая prior. ' +
+  'Термины для внешних каталогов должны быть публичными. Не включай частные данные или содержимое загруженного файла.';
 const routePrompt = ' При просьбе что-то сделать сразу выбери режим выполнения, даже если она начинается с «можешь ли ты». ' +
   'Для беседы, объяснения, письма, перевода, редактуры или генерации идей без внешней проверки выбери mode=chat. ' +
+  'Если просят только показать уже имеющиеся основания предыдущей сводки и hasReport=true, верни {"mode":"report","read":"sources"}. ' +
+  'Для вопроса о ходе именно этой проверки используй read=trace, для доступных следующих шагов read=next. ' +
+  'Если просят найти новые данные, это исследование, а не просмотр отчёта. ' +
+  'Для проверки возражений выбери mode=challenge. Если без уточнения невозможно понять объект проверки, верни {"mode":"clarify","answer":"один уточняющий вопрос"}. ' +
   'Только если вопрос исключительно о твоих возможностях, верни {"mode":"about","answer":"ответ"}. ';
 const finalPrompt = 'Ответь на исходный запрос журналиста. Начни с сути, без повторения вопроса, канцелярита и шаблона «тезис подтверждён». ' +
   'Дай полезный синтез. Отдели установленные факты от версий, объясни расхождения, укажи следующий шаг при нехватке данных. ' +
@@ -67,7 +76,7 @@ function needsWeb(query) {
     || /(?:^|[.!?]\s+)(?:(?:какие|покажи|расскажи) )?(?:свежие новости|последние новости|актуальные данные|что нового|что (?:сегодня|сейчас) происходит)(?:\s|[?.!,]|$)/iu.test(query.trim());
 }
 
-export async function research({ query, visual, kind, prior, previous, ds, signal, memo, day, collector, pdf, archive }) {
+export async function research({ query, visual, kind, prior, previous, ds, signal, memo, day, collector, pdf, archive, scientific=false, hasReport=false }) {
   // Version the checkpoints so a restart never combines a verdict from an old
   // pipeline with a newly selected set of source passages.
   const ask = (role, prompt, context) => memo('discovery/' + role, () =>
@@ -75,15 +84,15 @@ export async function research({ query, visual, kind, prior, previous, ds, signa
   const photo = visualLeads(visual);
   const attachment=pdfDocument(pdf,query);
   const plain = !photo && !attachment;
-  const info = answer => ({ info:aboutAnswer(answer,query) });
+  const info = answer => ({ info:aboutAnswer(answer,query,collector) });
   if (plain && (kind === 'auto' || kind === 'chat') && asksAboutBot(query)) {
     // Keep model latency off Telegram's polling loop. A failed introduction
     // should neither block the research queue nor trigger paid retries.
-    const reply = await memo('discovery/about', async () => {
-      const deadline = AbortSignal.timeout(12000);
+    const reply = await memo('discovery/about-v2', async () => {
+      const deadline = AbortSignal.timeout(30000);
       try {
         return await ds.reason(assistantProfile(collector) + ' ' + aboutStyle +
-          ' Верни {"answer":"ответ"}.', { query }, AbortSignal.any([signal,deadline]), 'high');
+          ' Верни {"answer":"ответ"}.', { query,prior }, AbortSignal.any([signal,deadline]), 'high');
       } catch (error) {
         signal.throwIfAborted();
         if (!(error instanceof ServiceError) && !deadline.aborted) throw error;
@@ -98,12 +107,16 @@ export async function research({ query, visual, kind, prior, previous, ds, signa
     /^(?:(?:rss|atom)\s+)?https?:\/\/\S+$/iu.test(query.trim());
   const routing = kind === 'auto' && plain && !needsWeb(query);
   const plan = direct ? {question:query,queries:[]} : kind === 'chat' ? null :
-    await ask('plan', routing ? planPrompt + routePrompt + assistantProfile(collector) + ' ' + aboutStyle : planPrompt,
-      { query, prior, kind, day, visual:photo, attachment });
+    await ask('plan', assistantProfile(collector) + '\n' + planPrompt + (collector ? toolPrompt : '') +
+      (routing ? routePrompt + aboutStyle : ''), { query, prior, kind, day, scientific, hasReport, visual:photo, attachment });
   if (kind === 'auto') {
     const conversational = routing && !plan.watch;
+    if (conversational && hasReport && plan.mode==='report' && ['sources','trace','next'].includes(plan.read)) {
+      return {read:plan.read};
+    }
     if (conversational && plan.mode === 'about') return info(plan.answer);
-    kind = conversational && plan.mode === 'chat' ? 'chat' : 'deep';
+    if (conversational && plan.mode === 'clarify' && clean(plan.answer)?.endsWith('?')) return {info:clean(plan.answer)};
+    kind = conversational && plan.mode === 'chat' ? 'chat' : plan.mode==='challenge' ? 'challenge' : 'deep';
   }
   if (kind === 'chat') {
     const reply = photo ? { answer:photo.text } : await ask('chat',
@@ -116,10 +129,11 @@ export async function research({ query, visual, kind, prior, previous, ds, signa
     return { summary:reply.answer.trim(), question:query, claims:[], gaps:[], chat:true };
   }
   const question = photo ? clean(query) : clean(plan.question) || clean(query);
-  const academic=clean(plan.academic) || (/научн|исследовани[ея]|research|study|метаанализ|статей|doi\b/i.test(query)
-    ? clean(plan.queries?.[0]) : '');
+  const tools=Array.isArray(plan.tools) ? plan.tools : [];
+  const wantsScience=scientific || tools.includes('science') || /научн|исследовани[ея]|research|study|метаанализ|статей|doi\b|openalex|crossref/i.test(query);
+  const academic=clean(plan.academic) || (wantsScience ? clean(plan.queries?.[0]) || (!attachment && !photo ? question : '') : '');
   const { gather, queries, documents, trace } = collection({ query, question, visual:photo, kind, ds, signal, memo,
-    collector, academic, attachment, direct });
+    collector, academic, wayback:tools.includes('wayback'), attachment, direct });
   const breadth = { search:2, check:4, watch:3 }[kind] ?? 6;
   const initial = phrases(plan.queries).slice(0,breadth);
   await gather(direct || initial.length ? initial : [(photo?.text || question).slice(0,10000)]);
@@ -127,7 +141,7 @@ export async function research({ query, visual, kind, prior, previous, ds, signa
   if (!documents.length && deep) await gather(phrases(plan.alternatives).slice(0,3),true);
   const signature = () => sha(documents.map(d => d.url+' '+d.digest).sort().join(','));
   if (kind === 'watch' && previous?.signature === signature()) return { ...previous, changed:false };
-  const meta = { question, queries, date:day, visual:photo, suggestWatch:plan.watch === true,
+  const meta = { question, queries, date:day, visual:photo, suggestWatch:kind!=='watch' && plan.watch === true,
     request:query, discovery:trace };
   if(direct && !documents.length && previous) return {...previous,changed:false};
   if (!documents.length) return { ...meta, signature:signature(),
@@ -141,7 +155,7 @@ export async function research({ query, visual, kind, prior, previous, ds, signa
   if (deep) {
     // Each reader sees the same first pass. Their independent challenges
     // inform a second search before the editor decides what can be asserted.
-    const first = { ...context, documents:documents.slice(), queries:queries.slice() };
+    const first = { ...context, documents:documents.slice(), queries:queries.slice(), scientific:wantsScience, prior, kind };
     const readers = [
       ['researcher','Выдели аргументы за, их ограничения и первоисточники.'],
       ['skeptic','Найди опровержения и конкурирующие объяснения.'],
@@ -169,7 +183,8 @@ export async function research({ query, visual, kind, prior, previous, ds, signa
   trace.similar=context.similar;
   const args = { ...context, reviews, previous:previous && { summary:previous.summary, claims:previous.claims }, prior,
     goal:direct ? 'Составь краткую сводку по материалам страницы или ленты. При повторной проверке выдели существенные новые факты.' :
-      kind === 'challenge' ? 'Проверь сильнейшие возражения к предыдущему отчёту' : query };
+      kind === 'challenge' ? 'Проверь сильнейшие возражения к тезису и выводам' :
+      wantsScience ? query + '\nСопоставь результаты исследований, дизайн, выборку и ограничения. Отделяй первичные работы от пересказов.' : query };
   let report;
   for (const step of ['verdict','repair']) {
     const raw = await ask(step, finalPrompt + (photo ? photoPrompt : '') +
@@ -207,6 +222,7 @@ export function evidenceIndex(claims) {
 export function discoveryNotes(trace) {
   if(!trace?.sources) return [];
   const notes=['Текстов изучено — '+trace.sources.length+'. Точных повторов исключено — '+trace.duplicates+'.'];
+  if(trace.requested?.length) notes.push('Задание сборщику · '+trace.requested.join(', '));
   if(trace.unavailable) notes.push('Дополнительный обход сайтов был недоступен.');
   if(trace.sources.some(d=>d.truncated)) notes.push('Часть длинных материалов прочитана выборочно.');
   const label=i=>trace.sources[i-1]?.title;

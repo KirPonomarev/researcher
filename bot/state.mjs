@@ -97,13 +97,30 @@ export class BotState extends DeskQueue {
       this.event(id,'Наблюдение с текущего выпуска');
     });
   }
+  // The transcript is a command, not the topic. Reuse its job and number so
+  // a crash cannot produce two searches or a second repeating subscription.
+  routeVoice(job,spec,baseline,confirmation) {
+    return this.db.transaction(()=>{
+      if (!this.owns('jobs',job) || job.cursor!==0 || !job.spec.voice) return false;
+      const {id}=job;
+      const initial=baseline && JSON.stringify(baseline);
+      this.write(`UPDATE jobs SET spec=?,priority=?,state='ready',due=?,token=NULL,attempts=0,cursor=?,result=? WHERE id=?`,
+        this.codec.encode('spec/'+id,JSON.stringify(spec)),spec.kind==='watch'?0:1,
+        this.clock()+(initial?spec.interval:0),initial?1:0,initial?this.codec.encode('result/'+id,initial):null,id);
+      if (initial) this.write('INSERT INTO reports VALUES(?,?,?)',id,0,this.codec.encode('report/'+id+'/0',initial));
+      this.clearSteps(id,0);
+      this.notify(id,'command',confirmation);
+      this.event(id,'Голосовая команда принята');
+      return true;
+    });
+  }
   // Voice navigation and service questions do not create research reports.
   finishReading(job, info) {
     this.db.transaction(() => {
       if (!this.owns('jobs',job)) return;
       this.write("UPDATE jobs SET state='done',token=NULL,due=? WHERE id=?",this.clock(),job.id);
       this.clearSteps(job.id,job.cursor);
-      if (info) this.notify(job.id,'info',info);
+      if (info) info.forEach((text,i)=>this.notify(job.id,'info-'+i,text));
       this.event(job.id,info ? 'Справка о боте' : 'Просмотр отчёта');
     });
   }
@@ -134,6 +151,9 @@ export class BotState extends DeskQueue {
         this.codec.encode('report/' + id + '/' + key, JSON.stringify(version)));
     }
     super.notify(id, key, body);
+    if (key===0 && ['pdf','txt'].includes(version?.requestedFile)) {
+      super.notify(id,'export-'+key+'-'+version.requestedFile,version.requestedFile);
+    }
   }
   report(id, cursor) {
     const data = this.db.selectValue('SELECT body FROM reports WHERE job=? AND cursor=?', [id, cursor]);

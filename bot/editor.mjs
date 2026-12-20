@@ -1,7 +1,8 @@
 import { sha } from '../scripts/workspace-primitives.mjs';
 import { research, formatReport } from './research.mjs';
-import { actions, progress, welcome, welcomeEntities, intervalPicker, periods, asksAboutBot } from './guide.mjs';
-import { reading, requestedFile, requestedPage, summary } from './reading.mjs';
+import { actions, progress, welcome, welcomeEntities, intervalPicker, periods, asksAboutBot, toolkit } from './guide.mjs';
+import { reading, summary, pages } from './reading.mjs';
+import { intentOf, refersToReport, reportDetails, withExport } from './intents.mjs';
 import { splitVoice, ServiceError } from './transport.mjs';
 import { missingPhoto, needPhoto, photoOf } from './photos.mjs';
 import { storeSources, searchArchive } from './archive.mjs';
@@ -28,12 +29,14 @@ const help = [
   '/archive слова — поиск по сохранённым источникам без вызова модели',
   '/check — проверить утверждение\n/search — найти материалы\n/research — углублённый разбор\n/chat — диалог без поиска',
   '/watch — выбрать интервал наблюдения\n/watches — активные темы\n/history — последние задания\n/stop номер — остановить\n/forget — удалить историю и остановить задачи',
-  '«Полный отчёт» открывает текст и кнопки скачивания PDF и TXT. Ответьте на сводку текстом или голосом «Пришли PDF», «Покажи подробнее», «Дальше» или «Сверни».',
+  'Спросите «Как ты устроен?» или пришлите задачу. После сводки можно сказать «Найди научные статьи», «Оспорь вывод», «Покажи источники» или «Как ты это проверил?».',
+  '«Полный отчёт» открывает текст и кнопки скачивания PDF и TXT. Можно написать или сказать «Пришли PDF», «Покажи подробнее», «Дальше» или «Сверни».',
   'Текст, аудио, фото и фрагменты PDF обрабатывает DeepSeek. Публичные поисковые термины могут отправляться в научные каталоги. Не передавайте конфиденциальные данные.'
 ].join('\n\n');
 const button = (text, callback_data) => ({ text, callback_data });
 const context = report => report && ({ question:report.question, summary:report.summary, claims:report.claims });
 const messageKey = (room, message) => 'reply/' + sha(room + '/' + message);
+const lastReport = 'reply/latest';
 const link = (id, version) => id + ':' + version;
 const renderPdf = async report => (await import('./pdf.mjs')).reportPdf(report);
 export class Editor {
@@ -87,7 +90,7 @@ export class Editor {
     if (!report) return this.tg.send(owner,'Эта версия отчёта недоступна. Проверьте /history.');
     const watching = job.spec.kind === 'watch' && ['ready','running'].includes(job.state);
     const view = reading(report,{ ...ref, watching, page, number:s.number(ref.id) });
-    if (!view) return;
+    if (!view) return this.tg.send(owner,'Это последняя страница отчёта. Можно написать «Назад» или «Сверни».');
     if (messageId) {
       try { await this.tg.edit(owner,messageId,view.text,view.buttons); }
       catch (error) {
@@ -95,7 +98,24 @@ export class Editor {
         return this.tg.send(owner,'Не удалось обновить сообщение. Откройте отчёт через /history.');
       }
     } else messageId = (await this.tg.send(owner,view.text,view.buttons)).message_id;
-    if (s.job(ref.id)) s.set(messageKey(owner,messageId),{...ref,page});
+    if (s.job(ref.id)) this.remember(messageId,{...ref,page});
+  }
+
+  remember(reply,ref,background=false) {
+    const s=this.state;
+    s.set(messageKey(s.get('owner'),reply),ref);
+    // An unsolicited update must not silently change the subject of a conversation.
+    if(!background) s.set(lastReport,{id:ref.id,version:ref.version,reply,until:s.clock()+3600_000});
+  }
+
+  target(reply) {
+    const s=this.state;
+    const last=s.get(lastReport);
+    if(!reply && (!last || last.until<=s.clock())) return;
+    const mid=reply || last.reply;
+    const ref=s.get(messageKey(s.get('owner'),mid));
+    if(!ref?.id || (!reply && (last.id!==ref.id || last.version!==ref.version))) return;
+    return {id:ref.id,version:ref.version,page:ref.page,reply:mid};
   }
 
   async sendFile(messageId, { id, version }, format, signal) {
@@ -107,20 +127,76 @@ export class Editor {
     // History can be reopened on another revision or erased while the PDF renders.
     const bytes = await this.pdf(report).catch(() => null);
     if (signal?.aborted || (this.guest && !this.guest.allowed())) return;
-    const ref = s.get(messageKey(owner,messageId));
-    if (ref?.id !== id || ref.version !== version) return;
+    if(messageId!=null) {
+      const ref = s.get(messageKey(owner,messageId));
+      if (ref?.id !== id || ref.version !== version) return;
+    } else if(!s.report(id,version)) return;
     if (!bytes) return this.tg.send(owner,'Не удалось подготовить PDF. Откройте «Полный отчёт» и выберите «Скачать TXT».');
     return this.tg.document(owner,bytes,'pdf');
   }
 
-  async readReply(messageId, target, query, signal) {
-    const ref = this.state.get(messageKey(this.state.get('owner'),messageId));
-    const page = requestedPage(query,ref?.page);
-    const format = requestedFile(query);
-    if (page === undefined && !format) return false;
-    if (ref?.id === target.id && ref.version === target.version) {
-      if (format) await this.sendFile(messageId,ref,format,signal);
-      else await this.show(messageId,ref,page);
+  hasWatch(query,photo) {
+    return this.state.db.selectObjects("SELECT * FROM jobs WHERE priority=0 AND state IN ('ready','running')")
+      .some(row => {
+        const {spec}=this.state.parseJob(row);
+        return spec.query===query && spec.photo?.file===photo?.file;
+      });
+  }
+
+  // The text and voice paths share the same controls and version checks.
+  async command(key,query,target,voiceJob,signal) {
+    const s=this.state, owner=s.get('owner');
+    const send=(text,buttons)=>this.tg.send(owner,text,buttons);
+    const ref=target && this.target(target.reply);
+    const output=withExport(query);
+    const cmd=intentOf(output.query,ref?.page);
+    if(output.format && !['deep','challenge','science'].includes(cmd?.action)) return false;
+    if(!cmd) return false;
+    signal?.throwIfAborted();
+    const {action}=cmd;
+    if(action==='info') await send(cmd.text);
+    else if(action==='archive') await send(searchArchive(s,cmd.query));
+    else if(action==='history' || action==='watches') await this.history(action);
+    else if(action==='stop') {
+      const id=s.resolveNumber(cmd.number);
+      const job=id && s.job(id);
+      if(job && ['ready','running'].includes(job.state)) await this.control(job,'cancel');
+      else await send('Такого активного задания нет. Проверьте /watches или /history.');
+    } else {
+      const bound=ref && ref.id===target.id && ref.version===target.version;
+      const prior=bound && s.report(ref.id,ref.version);
+      const original=prior && (prior.request || prior.question);
+      const photo=prior && s.job(ref.id)?.spec.photo;
+      if(action==='watch' && (cmd.topic || prior)) {
+        const topic=cmd.topic || original;
+        const attachment=cmd.topic?undefined:photo;
+        if(this.hasWatch(topic,attachment)) await send('За этой темой уже ведётся наблюдение. См. /watches.');
+        else if(cmd.minutes) {
+          await this.enqueue(key,{kind:'watch',query:topic,minutes:cmd.minutes,photo:attachment},
+            cmd.topic?undefined:prior,voiceJob);
+        } else {
+          const picker=intervalPicker(cmd.topic?'':':'+link(ref.id,ref.version));
+          const message=await send(topic.slice(0,200)+'\n\n'+picker.text,picker.buttons);
+          s.set(messageKey(owner,message.message_id),cmd.topic
+            ? {watchTopic:cmd.topic,until:s.clock()+900_000}
+            : {id:ref.id,version:ref.version,page:0});
+        }
+      } else if(!prior && action==='next') {
+        await send(toolkit(this.collector));
+      } else if(!prior) {
+        await send(action==='watch'?'За чем следить? Укажите тему или ссылку и интервал, например «Следи за открытием музея каждые 15 минут».':
+          'Выберите материал в /history или ответьте на нужную сводку. Можно также прислать новую тему для проверки.');
+      } else if(action==='file') await this.sendFile(ref.reply,ref,cmd.file,signal);
+      else if(action==='page') {
+        if(target.explicit) await this.show(ref.reply,ref,cmd.page);
+        else await this.show(undefined,{id:ref.id,version:ref.version},cmd.page);
+      } else if(['sources','trace','next'].includes(action)) {
+        const message=await send(reportDetails(prior,action,s.number(ref.id)));
+        if(s.job(ref.id)) this.remember(message.message_id,{id:ref.id,version:ref.version,page:0});
+      } else if(['deep','challenge','science'].includes(action)) {
+        await this.enqueue(key,{kind:action==='challenge'?'challenge':'deep',query:original,
+          prior:context(prior),photo,scientific:action==='science',format:output.format},undefined,voiceJob);
+      }
     }
     return true;
   }
@@ -159,7 +235,12 @@ export class Editor {
       }
       if (ref?.list && cb.data === 'back:' + ref.list) return this.history(ref.list,mid);
       const period = /^period:(5|10|15|30)(?::([a-f0-9]{20}):(\d{1,9}))?$/.exec(cb.data);
-      if (period && !period[2]) return this.ask(owner,'watch',Number(period[1]));
+      if (period && !period[2]) {
+        if(!ref?.watchTopic) return this.ask(owner,'watch',Number(period[1]));
+        if(ref.until<s.clock()) return send('Выберите тему наблюдения ещё раз.');
+        if(this.hasWatch(ref.watchTopic)) return send('За этой темой уже ведётся наблюдение. См. /watches.');
+        return this.enqueue(key,{kind:'watch',query:ref.watchTopic,minutes:Number(period[1])});
+      }
       const nav = /^read:([a-f0-9]{20}):(\d{1,9}):(\d{1,7})$/.exec(cb.data);
       if (nav) {
         if (ref?.id !== nav[1] || ref.version !== Number(nav[2])) return send('Этот отчёт недоступен. Проверьте /history.');
@@ -185,12 +266,7 @@ export class Editor {
       if (!prior) return send('Эта версия отчёта недоступна.');
       const original=prior.request || prior.question;
       if (action === 'watch' || period) {
-        const existing = s.db.selectObjects("SELECT * FROM jobs WHERE priority=0 AND state IN ('ready','running')")
-          .some(row => {
-            const spec = s.parseJob(row).spec;
-            return spec.query === original && spec.photo?.file === job.spec.photo?.file;
-          });
-        if (existing) return send('За этой темой уже ведётся наблюдение. См. /watches.');
+        if (this.hasWatch(original,job.spec.photo)) return send('За этой темой уже ведётся наблюдение. См. /watches.');
         if (!period) {
           const picker = intervalPicker(':' + link(id,version));
           picker.buttons.push([button('К сводке','read:' + link(id,version) + ':0')]);
@@ -264,26 +340,31 @@ export class Editor {
     if (cmd && !['chat','search','research','check','watch'].includes(cmd)) return send(help);
     if (!query && !message.voice) return send('Добавьте вопрос после команды или пришлите голосовое.');
     if (message.voice?.file_size > 20 * 1024 * 1024) return send('Файл больше 20 МБ. Пришлите запись частями.');
-    if (!attached && !parts && prev?.id && query && await this.readReply(reply,prev,query)) return;
+    const natural=personal && !cmd && !attached && !prev?.photo && (!photo || prev?.id);
+    const current=natural && this.target(reply);
+    const reference=current ? {...current,explicit:!!reply} : undefined;
+    if(natural && query && !message.voice && await this.command(key,query,reference)) return;
     if (!photo && !message.voice && missingPhoto(query)) {
       if (!personal) return send('Добавьте снимок к команде в канале.');
       const request = await this.tg.prompt(owner,needPhoto);
       s.set(messageKey(owner,request.message_id),{ photoQuery:query, prompt:cmd, until:s.clock()+15*60_000 });
       return;
     }
-    const prior = prev?.id && context(s.report(prev.id, prev.version));
+    const related = prev?.id ? prev : reference && refersToReport(query) ? reference : undefined;
+    const prior = related && context(s.report(related.id,related.version));
     const voice = message.voice && { file:message.voice.file_id, seconds:message.voice.duration };
     const watch = parts && cmd === 'watch' && /^(5|10|15|30)\s+(?:мин(?:ут)?\s+)?(.+)$/is.exec(query);
     if (parts && cmd === 'watch' && !watch && /^\d+\s+мин(ут)?\s+/i.test(query)) return send('Выберите 5, 10, 15 или 30 минут через /watch.');
     const minutes = watch ? Number(watch[1]) : !parts ? prev?.minutes : undefined;
-    const target = !parts && voice && prev?.id ? { reply, id:prev.id,version:prev.version } : undefined;
+    const target = !parts && voice && prev?.id ? { reply, id:prev.id,version:prev.version,explicit:true } : undefined;
     await this.enqueue(key, { kind:cmd === 'research' ? 'deep' : cmd ?? 'auto',
-      query:watch ? watch[2] : query || undefined, voice, photo, prior, minutes, target });
+      query:watch ? watch[2] : query || undefined, voice, photo, prior, minutes, target,
+      recent:natural && !target ? reference : undefined });
     if (pending) s.set('reply/pending-photo',null);
   }
 
-  async enqueue(id, task, baseline) {
-    const existing = this.state.job(id);
+  async enqueue(id, task, baseline, voiceJob) {
+    const existing = !voiceJob && this.state.job(id);
     if (existing) {
       if (!existing.spec.target) this.guest?.record(id,existing.spec,existing.created);
       return;
@@ -292,12 +373,14 @@ export class Editor {
     const { minutes = 30, ...input } = task;
     if (input.kind === 'watch' && !periods.includes(minutes)) return;
     const spec = { version:1, profile:'open', ...input, interval:task.kind === 'watch' ? minutes*60_000 : 0 };
-    if (baseline) this.state.follow(id,spec,baseline);
+    if(voiceJob) {
+      if(!this.state.routeVoice(voiceJob,spec,baseline,progress(this.state.number(id),spec))) return;
+    } else if (baseline) this.state.follow(id,spec,baseline);
     else this.state.create(id, spec);
     if (spec.target) return;
     this.guest?.record(id,spec,this.state.clock());
     if (!spec.photo && !spec.voice && (spec.kind === 'auto' || spec.kind === 'chat') && asksAboutBot(spec.query)) return;
-    await this.acknowledge(id,spec);
+    if(!voiceJob) await this.acknowledge(id,spec);
   }
 
   async acknowledge(id,spec) {
@@ -339,7 +422,8 @@ export class Editor {
         return checkpoint(name,run);
       };
       const following = spec.kind === 'watch' && job.result;
-      let query = spec.voice && following ? job.result.question : spec.query;
+      let prior=spec.prior;
+      let query = spec.voice && following ? (job.result.request || job.result.question) : spec.query;
       if (spec.voice && !following) {
         const audio = await this.tg.download(spec.voice.file, signal);
         const parts = [];
@@ -347,11 +431,15 @@ export class Editor {
           parts.push(await memo('asr/' + parts.length, () => this.ds.asr(chunk, signal)));
         }
         query = parts.join(' ');
+        if (this.guest && (query.match(/https?:\/\//ig)?.length ?? 0)>10) throw new ServiceError('Запрос','разделите подборку на сообщения до 10 ссылок',true);
+        const reference=spec.target || spec.recent;
+        if(spec.kind==='auto' && (!spec.photo || spec.target) && await this.command(job.id,query,reference,job,signal)) {
+          // A routed investigation already owns the same number in the ready state.
+          if(this.state.owns('jobs',job)) this.state.finishReading(job);
+          return;
+        }
+        if(!prior && reference && refersToReport(query)) prior=context(this.state.report(reference.id,reference.version));
         if (spec.target) {
-          if (await this.readReply(spec.target.reply,spec.target,query,signal)) {
-            this.state.finishReading(job);
-            return;
-          }
           this.guest?.record(job.id,spec,job.created);
           // A voice reply can be a file or navigation command. Announce it
           // only once the transcript has identified a new question.
@@ -388,7 +476,9 @@ export class Editor {
         if(ocr?.content) view.text='OCR (проверить) · '+ocr.content.slice(0,700)+'\n'+view.text;
         return view;
       }));
-      const report = await research({ query, visual, kind:spec.kind, prior:spec.prior, previous:job.result, ds:this.ds,
+      const output=watch || spec.kind==='chat' ? {query} : withExport(query);
+      const report = await research({ query:output.query, visual, kind:spec.kind, prior,
+        hasReport:!!(spec.target || spec.recent),scientific:spec.scientific, previous:job.result, ds:this.ds,
         pdf,collector:this.collector,archive:docs=>{
           if(!signal.aborted && this.state.owns('jobs',job) && this.canCache()) {
             try { storeSources(this.state,docs,this.guest?80:350); }
@@ -398,7 +488,15 @@ export class Editor {
         signal, memo, day:new Date(this.state.clock()).toISOString().slice(0,10) });
       if (this.guest && !this.guest.allowed()) controller.abort();
       signal.throwIfAborted();
-      if (report.info) return this.state.finishReading(job,report.info);
+      if(report.read) {
+        const ref=spec.target || spec.recent;
+        const saved=ref && this.state.report(ref.id,ref.version);
+        const text=saved ? reportDetails(saved,report.read,this.state.number(ref.id))
+          : 'Выберите нужную сводку в /history и ответьте на неё.';
+        return this.state.finishReading(job,pages(text));
+      }
+      if (report.info) return this.state.finishReading(job,pages(report.info));
+      if(output.format || spec.format) report.requestedFile=output.format || spec.format;
       const quiet = watch && job.result && !report.changed;
       const result = quiet ? { ...job.result, signature:report.signature } : report;
       this.state.finish(job, { result, again:watch,
@@ -417,6 +515,8 @@ export class Editor {
   deliver() {
     return this.state.deliver(async ({ id, job, body }) => {
       const owner = this.state.get('owner');
+      const file = /:export-(\d+)-(pdf|txt)$/.exec(id);
+      if (file) return this.sendFile(undefined,{id:job,version:Number(file[1])},file[2]);
       const version = Number(id.split(':')[1]);
       if (!Number.isInteger(version)) { await this.tg.send(owner, body); return; }
       const report = this.state.report(job, version);
@@ -424,7 +524,7 @@ export class Editor {
       const watching = this.state.job(job).spec.kind === 'watch';
       const view = reading(report,{ id:job,version,watching,number:this.state.number(job) });
       const sent = await this.tg.send(owner,view.text,view.buttons);
-      if (this.state.job(job)) this.state.set(messageKey(owner, sent.message_id), { id:job, version,page:0 });
+      if (this.state.job(job)) this.remember(sent.message_id,{ id:job, version,page:0 },watching && version>0);
     });
   }
 }

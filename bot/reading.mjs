@@ -41,6 +41,7 @@ export function summary(report) {
   if (report.changed && report.delta) parts.push('Что изменилось\n' + brief(report.delta,240));
   parts.push(brief(report.summary,620));
   if (report.visual) parts.push(photoStatus(report.visual));
+  if (report.suggestWatch) parts.push('Наблюдение не включено. Нажмите «Следить» и выберите интервал.');
   if (report.gaps.length && !report.summary.includes(report.gaps[0])) parts.push('Осталось выяснить · ' + brief(report.gaps[0],185));
   if (count) parts.push('Источников · ' + count);
   return parts.join('\n\n');
@@ -80,8 +81,8 @@ const normalize = input => input.toLowerCase().trim().replace(/[.!?…]+$/u,'').
 // Only exact commands in replies to a report should bypass research.
 export function requestedFile(input) {
   const words = normalize(input).replace(/,? пожалуйста$/u,'');
-  const match = /^(?:(?:пришли|отправь|скачай|скачать|дай) )?(?:(?:полный )?отч[её]т )?(?:в (?:формате )?)?(pdf|пдф|пи ди эф|txt|тхт)$/u.exec(words);
-  if (match) return ['txt','тхт'].includes(match[1]) ? 'txt' : 'pdf';
+  const match = /^(?:(?:пришли|отправь|скачай|скачать|дай|сделай|собери|подготовь|выгрузи|скинь|сохрани|экспортируй) )?(?:мне )?(?:это |(?:этот |полный |последний )?отч[её]т )?(?:в (?:формате )?)?(pdf|пдф|пдф-файл|пи ди эф|пэ дэ эф|txt|тхт|текстовом формате)(?: файл)?$/u.exec(words);
+  if (match) return ['txt','тхт','текстовом формате'].includes(match[1]) ? 'txt' : 'pdf';
 }
 
 export function requestedPage(input, current = 0) {

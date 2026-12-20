@@ -1083,3 +1083,219 @@ test('Прямая просьба о редактуре получает рез�
   assert.match(calls[0].task,/редактуры/);
   assert.match(sent.at(-1).body,/Музей открылся/);
 });
+
+test('Развёрнутое объяснение стека использует активные инструменты и сохраняет абзацы',async t=>{
+  const {bot,sent}=fixture(t);
+  bot.collector={};
+  const text='Научная проверка\n\n'+('Проверяю библиографию, возражения и цитаты.\n'.repeat(12))+'Crossref и OpenAlex';
+  bot.ds.reason=async (prompt,input)=>{
+    assert.match(prompt,/Crawlee.*Playwright/);
+    assert.match(prompt,/Crossref и OpenAlex/);
+    assert.match(prompt,/Tesseract OCR/);
+    assert.match(prompt,/SHA-256/);
+    assert.match(prompt,/критик и методолог/);
+    assert.match(prompt,/SQLite FTS5/);
+    assert.match(prompt,/Следи каждые 15 минут/);
+    assert.doesNotMatch(prompt,/260 знаков/);
+    return {answer:text};
+  };
+  await bot.accept(message('Покажи весь свой стек'));
+  await bot.work();
+  await bot.deliver();
+  assert.equal(sent.length,1);
+  assert.equal(sent[0].body,text);
+});
+
+test('Самостоятельные действия привязаны к доставленной версии после рестарта без нового поиска',async t=>{
+  const f=fixture(t);
+  await f.bot.accept(message('Проверь открытие музея'));
+  await f.bot.work();
+  await f.bot.deliver();
+  const count=f.calls.length;
+  const bot=f.restart();
+  bot.pdf=async report=>Buffer.from(report.question);
+  await bot.accept(message('А теперь сделай PDF',2));
+  assert.equal(f.docs[0].toString(),'Проверь открытие музея');
+  await bot.accept(message('Покажи источники',3));
+  assert.match(f.sent.at(-1).body,/https:\/\/example.org\/article/);
+  assert.ok(f.sent.at(-1).body.includes(sample));
+  await bot.accept(message('Как ты это проверил?',4));
+  assert.match(f.sent.at(-1).body,/Исключено повторов — 1/);
+  assert.match(f.sent.at(-1).body,/критик и методолог/);
+  await bot.accept(message('Что дальше?',5));
+  assert.match(f.sent.at(-1).body,/Оспорь вывод/);
+  await bot.accept(message('Покажи полный отчёт',6));
+  assert.match(f.sent.at(-1).body,/Основания/);
+  await bot.accept(message('Найди в моём архиве: выставочный',7));
+  assert.match(f.sent.at(-1).body,/выставочный зал/);
+  assert.equal(count,f.calls.length);
+  f.advance(3600_001);
+  await bot.accept(message('Пришли TXT',8));
+  assert.match(f.sent.at(-1).body,/history/);
+  assert.equal(f.docs.length,1);
+  await bot.accept(message('Пришли TXT',9,{reply_to_message:{message_id:f.sent[1].id}}));
+  assert.equal(f.docs.length,2);
+  assert.ok(f.docs[1].includes(sample));
+  await bot.accept(message('/forget ПОДТВЕРЖДАЮ',10));
+  await bot.accept(message('Пришли TXT',11));
+  assert.equal(f.docs.length,2);
+});
+
+test('Уточнение, критика и научный поиск работают с предыдущей темой и не переносят её в новый вопрос',async t=>{
+  const {bot,calls,sent}=fixture(t);
+  const runs=[];
+  bot.collector={harvest:async options=>{runs.push(options);return [];}};
+  for (const [i,q] of ['Открытие музея','Оспорь свой вывод','Найди научные статьи','А теперь объясни это проще','Расписание поездов'].entries()) {
+    await bot.accept(message(q,i+1));
+    await bot.work();
+    await bot.deliver();
+    if (i===1) {
+      assert.equal(calls.at(-1).input.prior.question,'Открытие музея');
+      assert.match(calls.at(-1).input.goal,/возражения/);
+    }
+    if (i===2) {
+      assert.equal(runs.at(-1).academic,'проверить');
+      assert.match(calls.at(-1).input.goal,/дизайн/);
+      assert.deepEqual(bot.state.recent()[0].result.discovery.requested,['Crossref','OpenAlex']);
+    }
+    if (i===3) assert.equal(calls.at(-1).input.prior.question,'Открытие музея');
+  }
+  assert.equal(calls.at(-1).input.prior,undefined);
+  assert.match(sent.at(-1).body,/Расписание поездов/);
+});
+
+test('Следить по тексту можно с интервалом или через выбор. Просмотр не оформляет лишнюю подписку',async t=>{
+  const {bot,calls,sent,advance}=fixture(t);
+  await bot.accept(message('Когда открывается музей?'));
+  await bot.work();
+  await bot.deliver();
+  const count=calls.length;
+  await bot.accept(message('Следи за этой темой каждые 15 минут',2));
+  await bot.accept(message('Следи каждые пятнадцать минут',3));
+  assert.equal(bot.state.recent(true).length,1);
+  const job=bot.state.recent(true)[0];
+  assert.equal(job.spec.query,'Когда открывается музей?');
+  assert.equal(job.spec.interval,900000);
+  assert.ok(job.result.claims.length);
+  advance(899999);
+  await bot.work();
+  assert.equal(calls.length,count);
+  await bot.accept(message('Останови наблюдение № '+bot.state.number(job.id),4));
+  assert.equal(bot.state.recent(true).length,0);
+  await bot.accept(message('Следи за новостями о космосе',5));
+  const picker=sent.at(-1);
+  assert.equal(bot.state.recent(true).length,0);
+  await bot.accept(callback(picker.buttons[0][1].callback_data,6,picker.id));
+  const watch=bot.state.recent(true)[0];
+  assert.equal(watch.spec.interval,600000);
+  assert.match(watch.spec.query,/космос/);
+  await bot.accept(message('Следи за другой темой каждые 2 минуты',7));
+  assert.equal(bot.state.recent(true).length,1);
+  assert.match(sent.at(-1).body,/интервал/);
+});
+
+test('Голосом без Reply можно получить TXT и поставить наблюдение ровно один раз',async t=>{
+  const {bot,calls,docs,advance,restart}=fixture(t);
+  await bot.accept(message('/check Выставка'));
+  await bot.work();
+  await bot.deliver();
+  const voice={file_id:'voice',duration:1};
+  const count=calls.length;
+  bot.ds.asr=async()=>'Пришли TXT.';
+  await bot.accept(message(undefined,2,{voice}));
+  await bot.work();
+  assert.equal(docs.length,1);
+  assert.ok(docs[0].includes(sample));
+  bot.ds.asr=async()=>'Следи каждые десять минут.';
+  const update=message(undefined,3,{voice});
+  await bot.accept(update);
+  await bot.work();
+  const next=restart();
+  await next.accept(update);
+  assert.equal(next.state.recent(true).length,1);
+  const watch=next.state.recent(true)[0];
+  assert.equal(watch.spec.interval,600000);
+  assert.equal(watch.spec.query,'Выставка');
+  assert.equal(watch.spec.voice,undefined);
+  assert.equal(calls.length,count);
+  advance(600001);
+  await next.work();
+  assert.ok(calls.length>count);
+});
+
+test('Глубокая проверка и доставка PDF — одна команда, отправка из сохранённой версии',async t=>{
+  const f=fixture(t);
+  await f.bot.accept(message('Проверь открытие выставки и пришли PDF'));
+  await f.bot.work();
+  const next=f.restart();
+  next.pdf=async report=>Buffer.from(report.question);
+  await next.deliver();
+  assert.match(f.sent.at(-1).body,/Предварительная/);
+  await next.deliver();
+  await next.deliver();
+  assert.equal(f.docs.length,1);
+  assert.equal(f.docs[0].toString(),'Проверь открытие выставки');
+  assert.equal(f.calls.length,5);
+});
+
+test('Оспаривание с экспортом использует исходный запрос и PDF новой версии',async t=>{
+  const {bot,docs,calls}=fixture(t);
+  bot.pdf=async report=>Buffer.from(report.claims[0].quote);
+  await bot.accept(message('Выставка'));
+  await bot.work();
+  await bot.deliver();
+  await bot.accept(message('Оспорь вывод и пришли PDF',2));
+  await bot.work();
+  await bot.deliver();
+  await bot.deliver();
+  assert.equal(calls.at(-1).input.query,'Выставка');
+  assert.match(calls.at(-1).input.goal,/возражения/);
+  assert.equal(docs[0].toString(),sample);
+  assert.equal(bot.state.recent()[0].result.requestedFile,'pdf');
+  assert.equal(bot.state.recent()[1].result.requestedFile,undefined);
+});
+
+test('Профиль без отчёта, новая тема и неоднозначное расписание не запускают наблюдение',async t=>{
+  const {bot,sent,calls}=fixture(t);
+  await bot.accept(message('Что ты можешь запустить дальше?'));
+  assert.match(sent.at(-1).body,/Найди научные статьи/);
+  assert.doesNotMatch(sent.at(-1).body,/Crawlee|OpenAlex|Tesseract/);
+  await bot.accept(message('Тема выставки',2));
+  await bot.work();
+  await bot.deliver();
+  await bot.accept(message('А теперь расскажи о поездах',3));
+  await bot.work();
+  await bot.deliver();
+  assert.equal(calls.at(-1).input.prior,undefined);
+  await bot.accept(message('Следи за этой темой каждые 10 минут или каждые 15 минут',4));
+  assert.match(sent.at(-1).body,/интервал/);
+  await bot.accept(message('Бро, можешь следить за этой темой каждые 10 минут?',5));
+  await bot.work();
+  await bot.deliver();
+  assert.equal(bot.state.recent(true).length,0);
+});
+
+test('Планировщик выбирает каталоги и просмотр, не может запускать подписку или экспорт',async t=>{
+  const {bot,docs,sent}=fixture(t);
+  let sources;
+  bot.collector={harvest:async options=>{sources=options;return [];}};
+  const reason=bot.ds.reason;
+  let plan={mode:'deep',question:'Проверка',tools:['science','wayback','watch','pdf'],academic:'museum studies',queries:['museum']};
+  bot.ds.reason=async (task,...args)=>task.includes('план проверки')?plan:reason(task,...args);
+  await bot.accept(message('/search Открытие выставки'));
+  await bot.work();
+  await bot.deliver();
+  assert.equal(sources.academic,'museum studies');
+  assert.equal(sources.archive,true);
+  plan={mode:'report',read:'sources'};
+  await bot.accept(message('На какие материалы ты опирался?',2));
+  await bot.work();
+  await bot.deliver();
+  assert.ok(sent.at(-1).body.includes(sample));
+  plan={mode:'report',read:'pdf',watch:true,queries:['новости']};
+  await bot.accept(message('Можно ли отслеживать события?',3));
+  await bot.work();
+  await bot.deliver();
+  assert.equal(bot.state.recent(true).length,0);
+  assert.equal(docs.length,0);
+});
