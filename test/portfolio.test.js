@@ -387,3 +387,15 @@ test('Сохранённые источники одного гостя недо
     assert.match(f.sent.at(-1).body,/совпадений нет/);
   }
 });
+
+test('Справка отражает возможности бота и доступна только после входа',async t=>{
+  const f=fixture(t);
+  await f.command(guest,'Что ты умеешь?');
+  assert.equal(f.sent.length,0);
+  await f.join(guest);
+  await f.command(guest,'Что ты умеешь?');
+  assert.match(f.sent.at(-1).body,/Ищу свежую информацию в интернете/);
+  assert.equal(f.sent.at(-1).to,guest);
+  assert.equal(f.sent.at(-1).buttons,undefined);
+  assert.equal(f.calls.length,0);
+});

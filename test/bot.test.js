@@ -961,3 +961,62 @@ test('Похожие публикации отмечаются, общие ко�
   assert.deepEqual(compareDocuments([{id:1,text},{id:2,text:text+' в конце'},
     {id:3,text:text.slice(0,40)},{id:4,text:text.replaceAll('слово','пример')}]),[[1,2]]);
 });
+
+test('Вопрос № 9005 и вопросы о доступе в интернет получают справку без модели и кнопок отчёта', async t=>{
+  const {bot,sent,calls}=fixture(t,{mode:'chat'});
+  bot.collector={};
+  const questions=['что ты умеешь?', 'Есть ли у тебя доступ к интернету?', 'А ты можешь искать в интернете?',
+    'Привет, что ты можешь делать?', '/chat Какие у тебя возможности?', 'У тебя есть интернет?'];
+  for(const [i,q] of questions.entries()) {
+    await bot.accept(message(q,i+1));
+    assert.equal(sent.length,i+1);
+    assert.match(sent.at(-1).body,/Ищу свежую информацию в интернете/);
+    assert.match(sent.at(-1).body,/PDF/);
+    assert.doesNotMatch(sent.at(-1).body,/нет доступа|непроверенные данные|Исследую тему|веб-проверки/);
+    assert.equal(sent.at(-1).buttons,undefined);
+  }
+  assert.equal(calls.length,0);
+  assert.equal(bot.state.recent().length,0);
+});
+
+test('Голосовой вопрос о функциях требует только расшифровки, справка переживает перезапуск',async t=>{
+  const {bot,sent,calls,restart}=fixture(t);
+  bot.ds.asr=async()=>'Что ты умеешь?';
+  await bot.accept(message(undefined,1,{voice:{file_id:'voice',duration:1}}));
+  await bot.work();
+  const next=restart();
+  await next.deliver();
+  assert.match(sent.at(-1).body,/Я Ресерчер/);
+  assert.equal(sent.at(-1).buttons,undefined);
+  assert.equal(calls.length,0);
+  assert.equal(next.state.recent().length,0);
+});
+
+test('Просьба найти новость доходит до веб-поиска даже при ошибке классификации',async t=>{
+  for(const [mode,q] of [['chat','Что ты умеешь? Найди последние новости о музее.'],
+    ['about','Проверь дату открытия музея'],['chat','Какие свежие новости о выставке?']]) {
+    const {bot}=fixture(t,{mode});
+    await bot.accept(message(q));
+    await bot.work();
+    const result=bot.state.recent()[0].result;
+    assert.equal(result.queries.length,1);
+    assert.equal(result.claims[0].quote,sample);
+    assert.ok(result.reviews.skeptic);
+  }
+});
+
+test('Справка по решению планировщика и ответ без поиска по явной команде /chat',async t=>{
+  const {bot,calls,sent}=fixture(t,{mode:'about'});
+  await bot.accept(message('С какими задачами к тебе обращаться?'));
+  await bot.work();
+  await bot.deliver();
+  assert.equal(calls.length,1);
+  assert.match(sent.at(-1).body,/Я Ресерчер/);
+  assert.equal(sent.at(-1).buttons,undefined);
+  await bot.accept(message('/chat Обсудим последние новости',2));
+  await bot.work();
+  await bot.deliver();
+  assert.equal(calls.length,2);
+  assert.match(calls[1].task,/отдельный поисковый модуль/);
+  assert.match(sent.at(-1).body,/Диалог без веб-проверки/);
+});

@@ -97,13 +97,14 @@ export class BotState extends DeskQueue {
       this.event(id,'Наблюдение с текущего выпуска');
     });
   }
-  // Voice navigation needs durable ASR intake, but does not create a report.
-  finishReading(job) {
+  // Voice navigation and service questions do not create research reports.
+  finishReading(job, info) {
     this.db.transaction(() => {
       if (!this.owns('jobs',job)) return;
       this.write("UPDATE jobs SET state='done',token=NULL,due=? WHERE id=?",this.clock(),job.id);
       this.clearSteps(job.id,job.cursor);
-      this.event(job.id,'Просмотр отчёта');
+      if (info) this.notify(job.id,'info',info);
+      this.event(job.id,info ? 'Справка о боте' : 'Просмотр отчёта');
     });
   }
   checkpoint(job, signal) {
