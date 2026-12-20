@@ -88,7 +88,7 @@ function fixture(t, options = {}) {
     async reason(task, input, signal, effort) {
       calls.push({ task, input, effort });
       if (task.includes('план проверки')) return { question:input.query, queries:['проверить'], mode:options.mode, answer:options.about };
-      if (task.includes('На вопрос о возможностях') && !task.includes('веб-проверки')) {
+      if (task.includes('Ты Ресерчер') && !task.includes('веб-проверки')) {
         return {answer:/интернет/i.test(input.query) ? 'Да, я могу сверить свежие данные в интернете.' : 'Помогу превратить ваши заметки в статью и проверить спорные места.'};
       }
       if (task.includes('без поиска') || task.includes('веб-проверки')) return { answer:'Диалог' };
@@ -1002,7 +1002,8 @@ test('О возможностях отвечает сама модель, оди
 });
 
 test('Сбой модели или ложное обещание не возвращают старую справку и не запускают повторный запрос',async t=>{
-  for(const answer of ['Я умею всё!', 'У меня нет доступа в интернет.', 'Команды /watch и /chat.', null]) {
+  for(const answer of ['Я умею всё!', 'У меня нет доступа в интернет.', 'Команды /watch и /chat.',
+    'У бота есть отдельный поисковый модуль.', 'Да, я могу абсолютно всё.', null]) {
     const {bot,sent}=fixture(t);
     let attempts=0;
     bot.ds.reason=async prompt=>{
@@ -1063,4 +1064,22 @@ test('На уточнение о функциях отвечает планир�
   assert.equal(calls.length,2);
   assert.match(calls[1].task,/отдельный поисковый модуль/);
   assert.match(sent.at(-1).body,/Диалог без веб-проверки/);
+});
+
+test('Прямая просьба о редактуре получает результат работы, без справки и поиска',async t=>{
+  const {bot,sent,calls}=fixture(t,{mode:'chat'});
+  const query='Можешь сократить заголовок «Состоялось торжественное открытие музея»?';
+  const reason=bot.ds.reason;
+  bot.ds.reason=async (task,input,...args)=>{
+    if(task.includes('план проверки')) return reason(task,input,...args);
+    assert.match(task,/Выполни задачу/);
+    assert.equal(input.query,query);
+    return {answer:'Музей открылся'};
+  };
+  bot.ds.search=async()=>assert.fail('unexpected search');
+  await bot.accept(message(query));
+  await bot.work();
+  await bot.deliver();
+  assert.match(calls[0].task,/редактуры/);
+  assert.match(sent.at(-1).body,/Музей открылся/);
 });
