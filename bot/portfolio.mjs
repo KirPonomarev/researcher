@@ -2,6 +2,7 @@ import { mkdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { sha } from '../scripts/workspace-primitives.mjs';
 import { Editor, menu } from './editor.mjs';
+import { photoOf } from './photos.mjs';
 import { BotState } from './state.mjs';
 import { Expenses } from './expenses.mjs';
 import { Visitors, stamp } from './visitors.mjs';
@@ -11,6 +12,21 @@ import { ServiceError } from './transport.mjs';
 const ownerMenuVersion = sha(JSON.stringify(ownerMenu));
 const guestMenuVersion = sha(JSON.stringify(menu));
 
+// Some people already have a chat from the invitation-only version. Let
+// their first question through, but never enrol on a callback, admin command
+// or an unrelated /start payload (including an owner pairing code).
+function entry(message, text, username) {
+  if (!message) return;
+  const start = /^\/start(?:@(\w+))?(?:\s+portfolio)?$/i.exec(text);
+  if (start && (!start[1] || start[1].toLowerCase() === username.toLowerCase())) return 'start';
+  const input = (message.caption ?? text).trim();
+  if (input.startsWith('/')) {
+    const command = /^\/(?:check|search|research|chat|watch)(?:@(\w+))?(?:\s|$)/i.exec(input);
+    if (!command || (command[1] && command[1].toLowerCase() !== username.toLowerCase())) return;
+  }
+  if (text || message.voice?.file_id || photoOf(message)?.file) return 'question';
+}
+
 // One poller, one non-guest queue and one guest worker. Only open databases
 // for the addresses currently being served. No guest job ever enters the
 // owner's queue, including if an earlier owner-only binary is rolled back.
@@ -18,7 +34,8 @@ export class Portfolio {
   constructor({ editor, directory, username, guestTelegram }) {
     const { state, tg, ds } = editor;
     Object.assign(this,{ editor, state, tg, directory, guestTelegram });
-    this.url = 'https://t.me/' + username + '?start=portfolio';
+    this.username = username;
+    this.url = 'https://t.me/' + username;
     this.visitors = new Visitors(state);
     this.expenses = new Expenses({ state, tg, ds });
     this.live = new Map();
@@ -125,9 +142,9 @@ export class Portfolio {
     const cb = update.callback_query;
     const id = from.id;
     const v = this.visitors;
-    const invitation = !cb && text === '/start portfolio';
     let row = v.byChat(id);
-    if (!row && !invitation) return;
+    const first = !row && !cb && entry(update.message,text,this.username);
+    if (!row && !first) return;
     const n = this.burst(id);
     if (n > 9) return;
     if (n === 9) return this.tg.send(id,'Слишком много сообщений подряд. Повторите через 10 секунд.');
@@ -148,7 +165,10 @@ export class Portfolio {
     if (!cb && (request.match(/https?:\/\//ig)?.length ?? 0) > 10) {
       return this.tg.send(id,'Разделите подборку на сообщения до 10 ссылок каждое.');
     }
-    return this.session(row,editor => editor.accept(update));
+    return this.session(row,async editor => {
+      if (first === 'question') await editor.start();
+      return editor.accept(update);
+    });
   }
 
   open(row) {

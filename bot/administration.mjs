@@ -2,7 +2,7 @@ import { menu } from './editor.mjs';
 import { stamp } from './visitors.mjs';
 
 export const ownerMenu = [...menu,
-  { command:'portfolio',description:'Ссылка и управление гостевым доступом' },
+  { command:'portfolio',description:'Имя бота и управление доступом' },
   { command:'stats',description:'Статистика гостей и баланс DeepSeek' },
   { command:'guests',description:'Гости, счётчики и отзыв доступа' },
   { command:'close',description:'Приостановить доступ и проверки всех гостей' },
@@ -14,7 +14,7 @@ const status = { expired:'Срок истёк', active:'Активен', paused:
 // Called only for a verified private message from the owner. Never look up
 // guest workspaces here, including when displaying individual usage.
 export async function administer(portfolio, action) {
-  const { visitors:v, state, tg, url, expenses } = portfolio;
+  const { visitors:v, state, tg, username, url, expenses } = portfolio;
   const send = (text,buttons) => tg.send(state.get('owner'),text,buttons);
   const home = [key('Статистика','stats'),key('Гости','guests'),key('Доступ','portfolio')];
   const [cmd,arg] = action.split(/[:\s]+/);
@@ -36,7 +36,7 @@ export async function administer(portfolio, action) {
     else if (cmd === 'revoke') {
       const revoked = v.revoke(row.id);
       if (revoked) portfolio.interrupt(row.id);
-      await send(revoked ? 'Доступ гостя #' + number + ' отозван. Повторный вход по ссылке закрыт.' : 'Гость уже отключён.',[home]);
+      await send(revoked ? 'Доступ гостя #' + number + ' отозван. Повторный вход закрыт.' : 'Гость уже отключён.',[home]);
     } else {
       const buttons = [];
       if (['paused','active'].includes(v.status(row))) buttons.push([key('Отозвать доступ #' + number,'revoke:' + number)]);
@@ -46,8 +46,9 @@ export async function administer(portfolio, action) {
     }
   } else if (['portfolio','open','close'].includes(cmd)) {
     if (cmd !== 'portfolio') portfolio.setEnabled(cmd === 'open');
-    await send([v.enabled ? 'Гостевой доступ открыт' : 'Гостевой доступ приостановлен',url,'',
-      'Ссылка постоянная. У каждого гостя 7 дней с первого входа.',
+    await send([v.enabled ? 'Гостевой доступ открыт' : 'Гостевой доступ приостановлен','@'+username,url,'',
+      'Любой человек может найти бота в Telegram и нажать «Начать». Доступ на 7 дней с первого входа.',
+      'Запросы гостей расходуют ваш баланс DeepSeek.',
       'Пауза останавливает гостевые проверки и выдачу результатов. Срок продолжает идти.'].join('\n'),
       [[v.enabled ? key('Приостановить доступ','close') : key('Открыть доступ','open')],home.slice(0,2)]);
   } else return false;

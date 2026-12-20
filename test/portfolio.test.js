@@ -107,21 +107,30 @@ test('Гостевой /restart показывает прежнее привет
   assert.match(sent.at(-1).body,/истекли/);
 });
 
-test('Вход доступен только человеку по ссылке в личном чате после привязки и открытия',async t => {
+test('Обычный старт из поиска открывает личный чат после привязки и открытия доступа',async t => {
   const {p,command,click,menus,sent} = fixture(t);
-  await command(guest,invite);
+  await command(guest,'/start');
   assert.equal(p.visitors.byChat(guest),undefined);
   await command(owner,'/open');
   await p.syncMenu();
-  await command(guest,'/start');
   await command(guest,'/start portfolio extra');
+  await command(guest,'/start@ElsewhereBot');
+  await command(guest,'/start '+'a'.repeat(48));
+  await command(guest,'/open');
+  await command(guest,'/stats');
+  await command(guest,'/start',{from:{id:guest,is_bot:true}});
+  await command(guest,'/start',{chat:{id:guest,type:'group'}});
+  await command(guest,'/start',{from:{id:other}});
   await command(guest,invite,{from:{id:guest,is_bot:true}});
   await command(guest,invite,{chat:{id:guest,type:'group'}});
   await command(guest,invite,{from:{id:other}});
   await click(guest,'admin:open');
   assert.equal(p.visitors.byChat(guest),undefined);
-  assert.equal(p.url,'https://t.me/TestBot?start=portfolio');
-  await command(guest,invite);
+  assert.equal(p.url,'https://t.me/TestBot');
+  const before=sent.length;
+  await command(guest,'/start');
+  assert.equal(sent.length,before+1);
+  assert.equal(p.visitors.list(0)[0].total,0);
   assert.ok(menus[0].commands.some(c => c.command === 'stats'));
   assert.ok(menus[1].commands.every(c => c.command !== 'stats'));
   assert.match(sent.at(-1).body,/2026-01-09 09:05 UTC/);
@@ -138,11 +147,66 @@ test('Вход доступен только человеку по ссылке 
   assert.equal(sent.at(-1).buttons,undefined);
   assert.equal(guestIntro.split('\n\nДоступ до ')[0],sent.at(-1).body);
   await command(owner,'/portfolio');
-  assert.match(sent.at(-1).body,/TestBot\?start=portfolio/);
+  assert.match(sent.at(-1).body,/@TestBot\nhttps:\/\/t.me\/TestBot\n/);
+  assert.doesNotMatch(sent.at(-1).body,/\?start=/);
   assert.equal(p.visitors.byChat(owner),undefined);
   p.state.set('owner',null);
-  await command(other,invite);
+  await command(other,'/start');
   assert.equal(p.visitors.byChat(other),undefined);
+});
+
+test('Старые приглашения и вход по имени открывают тот же профиль без продления срока',async t=>{
+  const f=fixture(t);
+  await f.join(guest);
+  const first=f.sent.at(-1).body;
+  f.advance(60_000);
+  for(const start of ['/start','/start@testbot',invite]){
+    await f.command(guest,start);
+    assert.equal(f.sent.at(-1).body,first);
+  }
+  assert.equal(f.p.visitors.list(0).length,1);
+  assert.equal(f.calls.length,0);
+  await f.command(other,'/start@TestBot');
+  assert.equal(f.p.visitors.status(f.p.visitors.byChat(other)),'active');
+  await f.command(owner,'/revoke 1');
+  await f.command(guest,'/start');
+  assert.match(f.sent.at(-1).body,/отозван/);
+});
+
+test('Первый вопрос в уже открытом чате получает приветствие и выполняется без повторного ввода',async t=>{
+  for(const [text,extra,question] of [
+    ['Когда открытие?',{},'Когда открытие?'],
+    [undefined,{voice:{file_id:'a',duration:1}},'Озвученный вопрос'],
+    ['/check Дата открытия',{},'Дата открытия']
+  ]) {
+    const f=fixture(t);
+    f.p.setEnabled(true);
+    const update=f.message(guest,text,extra);
+    await f.p.accept(update);
+    await f.p.accept(update);
+    assert.equal(f.menus.length,1);
+    assert.equal(f.menus[0].to,guest);
+    assert.equal(f.sent.filter(m=>m.body.includes('Исследовательская архитектура')).length,1);
+    assert.equal(f.p.visitors.list(0)[0].total,1);
+    await f.work(); await f.deliver();
+    assert.equal(f.calls[0].query,question);
+    assert.ok(f.sent.at(-1).body.includes(question));
+    assert.ok(f.sent.every(m=>m.to===guest));
+  }
+});
+
+test('Пауза, группы и служебные обновления не создают гостевую сессию',async t=>{
+  const f=fixture(t);
+  await f.command(guest,'Вопрос');
+  assert.equal(f.p.visitors.byChat(guest),undefined);
+  f.p.setEnabled(true);
+  await f.command(guest,'Вопрос',{chat:{type:'group',id:guest}});
+  await f.command(guest,'Вопрос',{from:{id:guest,is_bot:true}});
+  await f.command(guest,undefined,{sticker:{file_id:'unused'}});
+  await f.command(guest,'/research@OtherBot вопрос');
+  await f.click(guest,'admin:open');
+  assert.equal(f.p.visitors.byChat(guest),undefined);
+  assert.equal(f.calls.length,0);
 });
 
 test('Однократные 168 часов независимо от повторного старта, очистки истории и перезапуска',async t => {
@@ -430,15 +494,17 @@ test('Сохранённые источники одного гостя недо
   }
 });
 
-test('Ответ о возможностях доступен только после входа и доставляется в чат гостя',async t=>{
+test('На паузе нет вызова модели, после открытия первый вопрос о возможностях доходит до гостя',async t=>{
   const f=fixture(t);
   let count=0;
   f.ds.reason=async()=>{ count++; return {answer:'Проверю цитату и помогу найти её автора.'}; };
   await f.command(guest,'Что ты умеешь?');
-  assert.equal(f.sent.length,0);
+  assert.match(f.sent.at(-1).body,/приостановлен/);
+  assert.equal(f.p.visitors.byChat(guest),undefined);
   assert.equal(count,0);
-  await f.join(guest);
+  f.p.setEnabled(true);
   await f.command(guest,'Что ты умеешь?');
+  assert.match(f.sent.at(-1).body,/Исследовательская архитектура/);
   await f.work();
   await f.deliver();
   assert.equal(f.sent.at(-1).body,'Проверю цитату и помогу найти её автора.');

@@ -49,6 +49,12 @@ export class Editor {
     return this.tg.send(owner,welcome(this.guest),undefined,welcomeEntities);
   }
 
+  async start() {
+    const owner = this.state.get('owner');
+    if (this.guest) await this.tg.setCommands(owner,menu).catch(() => console.warn('Telegram · меню гостя недоступно'));
+    return this.greet(owner);
+  }
+
   async ask(owner, cmd, minutes) {
     const asked = await this.tg.prompt(owner, prompts[cmd] + (minutes ? ' Интервал · ' + minutes + ' мин.' : ''));
     this.state.set(messageKey(owner, asked.message_id), { prompt:cmd, minutes, until:this.state.clock() + 15 * 60_000 });
@@ -321,10 +327,7 @@ export class Editor {
       }
       return this.ask(owner,cmd);
     }
-    if (cmd === 'start') {
-      if (this.guest) await this.tg.setCommands(owner,menu).catch(() => console.warn('Telegram · меню гостя недоступно'));
-      return this.greet(owner);
-    }
+    if (cmd === 'start') return this.start();
     if (cmd === 'help') return send(help + (this.guest ? '\n\nДоступ до ' + this.guest.deadline : ''));
     if (cmd === 'archive') return send(searchArchive(s,query));
     if (cmd === 'forget') {
