@@ -2,7 +2,9 @@
 
 A local workspace for journalists checking a claim against documents. Follow a conclusion to a page, inspect a conflicting source, then remove a shared dataset to see which evidence survives.
 
-[Русский](../README.md) · [Worked examples](../reports/answers.md) · [Verification report](../reports/verification.json) · [Architecture](architecture.md) · [Mac build](release.md)
+[**Live demo**](https://kirponomarev.github.io/researcher/?case=shigir#ask/world-record) · [**Mac download**](https://github.com/KirPonomarev/researcher/releases/download/v0.8.0/Researcher-0.8.0-mac-arm64.zip) · [SHA-256](https://github.com/KirPonomarev/researcher/releases/download/v0.8.0/Researcher-0.8.0-mac-arm64.zip.sha256) · [Worked examples](../reports/answers.md) · [Verification report](../reports/verification.json) · [Русский](../README.md)
+
+The [Mac release](https://github.com/KirPonomarev/researcher/releases/tag/v0.8.0) runs on Apple Silicon with macOS 14 or later. It includes Node.js and uses an ad hoc signature. Apple has not notarized the app, so Gatekeeper may block it. You can run from source or use the browser demo.
 
 ## One word changes the answer
 
@@ -19,7 +21,7 @@ The UI and example questions are in Russian. The archaeology case contains edito
 Use Node.js 22.13 or later and npm. CI runs on Node.js 24.
 
 ```sh
-git clone --branch codex/scientific-case --single-branch https://github.com/KirPonomarev/researcher.git
+git clone https://github.com/KirPonomarev/researcher.git
 cd researcher
 npm ci --ignore-scripts
 npm run research
@@ -27,7 +29,7 @@ npm run research
 
 Open the [local workspace](http://127.0.0.1:4182/). Choose **Новое дело** to create a case, add a document and attach a passage to a claim. Each case keeps its own SQLite database, originals and review log in `.researcher/`. The Mac app uses a separate directory under Application Support.
 
-For the browser demo, run `npm start`. Compare [all materials](http://127.0.0.1:4173/?case=shigir#ask/world-record) with [wood](http://127.0.0.1:4173/?case=shigir#ask/wood-record), then open the [dating question](http://127.0.0.1:4173/?case=shigir#ask/carving-date). Select **Устойчивость** to see how five passages depend on a single measurement series.
+To host the demo locally, run `npm start` and visit [port 4173](http://127.0.0.1:4173/). In the live demo, compare [all materials](https://kirponomarev.github.io/researcher/?case=shigir#ask/world-record) with [wood](https://kirponomarev.github.io/researcher/?case=shigir#ask/wood-record), then open the [dating question](https://kirponomarev.github.io/researcher/?case=shigir#ask/carving-date). Select **Устойчивость** to see how five passages depend on a single measurement series.
 
 ## Reproduce the checks
 

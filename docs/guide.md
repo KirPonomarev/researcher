@@ -7,7 +7,7 @@
 Для этой версии нужны Node.js 22.13+ и npm. Демонстрация работает без ключей и учётных записей.
 
 ```sh
-git clone --branch codex/scientific-case --single-branch https://github.com/KirPonomarev/researcher.git
+git clone https://github.com/KirPonomarev/researcher.git
 cd researcher
 npm ci --ignore-scripts
 npm run research
@@ -164,6 +164,16 @@ RESEARCHER_EMPTY=1 RESEARCHER_HOME="$(mktemp -d)" npm run research
 
 ## Приложение для Mac
 
+Для Apple Silicon с macOS 14+ доступны [архив приложения](https://github.com/KirPonomarev/researcher/releases/download/v0.8.0/Researcher-0.8.0-mac-arm64.zip) и [файл SHA-256](https://github.com/KirPonomarev/researcher/releases/download/v0.8.0/Researcher-0.8.0-mac-arm64.zip.sha256). Скачайте их в одну папку и в ней выполните
+
+```sh
+shasum -a 256 -c Researcher-0.8.0-mac-arm64.zip.sha256
+```
+
+При результате `OK` распакуйте ZIP и перенесите «Ресерчер» в «Программы». Если полученные файлы расходятся, не запускайте приложение. [Описание выпуска](https://github.com/KirPonomarev/researcher/releases/tag/v0.8.0).
+
+### Сборка из исходников
+
 Для сборки нужны Apple Silicon, macOS 14 или новее, Command Line Tools и установленные зависимости проекта. Команда загружает закреплённый дистрибутив Node.js и сверяет SHA-256.
 
 ```sh
@@ -171,7 +181,11 @@ npm run mac
 npm run test:mac
 ```
 
-Архив `.researcher/exports/Researcher-0.8.0-mac-arm64.zip` содержит приложение с собственным Node.js. Распакуйте его и перенесите «Ресерчер» в «Программы». Приложение запускает локальный процесс на порту 4187 и открывает поиск в собственном окне. Через «Файл» можно открыть текущий раздел в браузере. Закрытие окна останавливает локальный процесс и мониторинг. Данные находятся в `~/Library/Application Support/Researcher`. Подпись локальная, нотариального заверения Apple нет. На другом Mac проверка Gatekeeper может заблокировать открытие.
+Архив `.researcher/exports/Researcher-0.8.0-mac-arm64.zip` содержит приложение с собственным Node.js.
+
+### Работа с приложением
+
+Приложение запускает локальный процесс на порту 4187 и открывает поиск в собственном окне. Через «Файл» можно открыть текущий раздел в браузере. Закрытие окна останавливает локальный процесс и мониторинг. Данные находятся в `~/Library/Application Support/Researcher`. Подпись локальная, нотариального заверения Apple нет. На другом Mac проверка Gatekeeper может заблокировать открытие.
 
 Запуск из исходников и приложение используют разные хранилища. Перенести исследование можно через резервную копию в «Журнале».
 
