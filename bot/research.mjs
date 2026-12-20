@@ -1,6 +1,6 @@
 import { sha } from '../scripts/workspace-primitives.mjs';
 import { ServiceError } from './transport.mjs';
-import { clean, prose, canonical, collection, visualLeads } from './sources.mjs';
+import { clean, prose, canonical, collection, visualLeads, compareDocuments, pdfDocument } from './sources.mjs';
 import { photoStatus } from './photos.mjs';
 
 const strings = value => Array.isArray(value) ? value.map(prose).filter(Boolean) : [];
@@ -14,12 +14,15 @@ const planPrompt = 'Подготовь план проверки запроса.
   'Предложи разные направления: первичные документы, архивы, научные работы, независимая проверка и конкурирующие версии. ' +
   'Используй язык первоисточника, местные названия и другие языки, когда уместно. Не выдумывай имена, даты и URL. ' +
   'Верни {"question":"короткий вопрос","queries":["до шести разных поисковых фраз, самые важные первыми"],' +
-  '"alternatives":["до трёх запасных фраз на случай пустой выдачи"],"mode":"deep","watch":false}. ' +
+  '"alternatives":["до трёх запасных фраз на случай пустой выдачи"],"academic":"для научных тем короткие публичные термины на английском без личных данных, иначе пусто","mode":"deep","watch":false}. ' +
   'mode=chat только для беседы без поиска. watch=true только при прямой просьбе следить за темой.';
 const finalPrompt = 'Ответь на исходный запрос журналиста. Начни с сути, без повторения вопроса, канцелярита и шаблона «тезис подтверждён». ' +
   'Дай полезный синтез. Отдели установленные факты от версий, объясни расхождения, укажи следующий шаг при нехватке данных. ' +
   'Оцени первичные источники, даты, надёжность и возражения. Копии одной публикации не независимы. ' +
   'Судить можно только по documents. Ни заметки, ни описания, ни поисковая выдача не являются доказательствами. ' +
+  'similar указывает на возможные перепечатки. from — переход по ссылке, он не доказывает первенство. ' +
+  'OCR может ошибаться. Отделяй утверждения загруженного документа от их независимой проверки. ' +
+  'Если два источника противоречат друг другу, вынеси обе цитаты в claims и разъясни расхождение в summary. ' +
   'Каждый фактический вывод в summary должен быть обоснован в claims точной цитатой из text (минимум 12 символов, ' +
   'на языке источника) и номером id. Не приписывай причины корреляциям. Не пиши ссылки в тексте. ' +
   'Не включай общие инструкции и нерелевантные цитаты. Если по существу нет доказательств, claims должен быть пустым. ' +
@@ -39,7 +42,8 @@ export function verifyReport(answer, documents) {
     const quote = clean(item?.quote);
     if (!doc || !clean(item.claim) || quote.length < 12 ||
         !doc.text.split('\n[…]\n').some(part => clean(part).includes(quote))) invalid();
-    return { claim:prose(item.claim), quote, url:doc.url, title:doc.title, date:doc.date, digest:doc.digest };
+    return { claim:prose(item.claim), quote, url:doc.url, title:doc.title, date:doc.date, digest:doc.digest,
+      upload:doc.upload,author:doc.author,via:doc.via };
   });
   const gaps = strings(answer.gaps);
   if (!claims.length) return { summary:'Не найдено проверяемых цитат. Вывод отложен.', claims, gaps, changed:false, delta:'' };
@@ -50,36 +54,48 @@ const needsReview = kind => kind === 'deep' || kind === 'challenge';
 
 const phrases = items => [...new Set(strings(items).filter(q => q.length <= 10000))];
 
-export async function research({ query, visual, kind, prior, previous, ds, signal, memo, day }) {
+export async function research({ query, visual, kind, prior, previous, ds, signal, memo, day, collector, pdf, archive }) {
   // Version the checkpoints so a restart never combines a verdict from an old
   // pipeline with a newly selected set of source passages.
-  const ask = (role, prompt, context) => memo('expanded/' + role, () =>
+  const ask = (role, prompt, context) => memo('discovery/' + role, () =>
     ds.reason(prompt, context, signal, needsReview(kind) ? 'max' : 'high'));
   const photo = visualLeads(visual);
-  const plan = kind === 'chat' ? null : await ask('plan', planPrompt, { query, prior, kind, day, visual:photo });
-  if (kind === 'auto') kind = !photo && plan.mode === 'chat' && !plan.watch ? 'chat' : 'deep';
+  const attachment=pdfDocument(pdf,query);
+  // A URL-only watch checks the feed and linked articles locally. No paid
+  // search or planning step, and no model call at all for an unchanged set.
+  const direct = !!collector && kind==='watch' && !photo && !attachment &&
+    /^(?:(?:rss|atom)\s+)?https?:\/\/\S+$/iu.test(query.trim());
+  const plan = direct ? {question:query,queries:[]} : kind === 'chat' ? null :
+    await ask('plan', planPrompt, { query, prior, kind, day, visual:photo, attachment });
+  if (kind === 'auto') kind = !photo && !attachment && plan.mode === 'chat' && !plan.watch ? 'chat' : 'deep';
   if (kind === 'chat') {
     const reply = photo ? { answer:photo.text } : await ask('chat',
-      'Отвечай по существу в формате {"answer":"текст"}. Укажи, что веб-проверки не было.', { query, prior });
+      'Отвечай по существу в формате {"answer":"текст"}. Укажи, что веб-проверки не было.', { query, prior, attachment });
     if (!clean(reply.answer)) invalid();
     return { summary:reply.answer.trim(), question:query, claims:[], gaps:[], chat:true };
   }
   const question = photo ? clean(query) : clean(plan.question) || clean(query);
-  const { gather, queries, documents } = collection({ query, question, visual:photo, kind, ds, signal, memo });
+  const academic=clean(plan.academic) || (/научн|исследовани[ея]|research|study|метаанализ|статей|doi\b/i.test(query)
+    ? clean(plan.queries?.[0]) : '');
+  const { gather, queries, documents, trace } = collection({ query, question, visual:photo, kind, ds, signal, memo,
+    collector, academic, attachment, direct });
   const breadth = { search:2, check:4, watch:3 }[kind] ?? 6;
   const initial = phrases(plan.queries).slice(0,breadth);
-  await gather(initial.length ? initial : [(photo?.text || question).slice(0,10000)]);
+  await gather(direct || initial.length ? initial : [(photo?.text || question).slice(0,10000)]);
   const deep = needsReview(kind);
   if (!documents.length && deep) await gather(phrases(plan.alternatives).slice(0,3),true);
-  const signature = () => sha(documents.map(d => d.digest).sort().join(','));
-  if (kind === 'watch' && previous?.signature === signature) return { ...previous, changed:false };
-  const meta = { question, queries, date:day, visual:photo, suggestWatch:plan.watch === true };
+  const signature = () => sha(documents.map(d => d.url+' '+d.digest).sort().join(','));
+  if (kind === 'watch' && previous?.signature === signature()) return { ...previous, changed:false };
+  const meta = { question, queries, date:day, visual:photo, suggestWatch:plan.watch === true,
+    request:query, discovery:trace };
+  if(direct && !documents.length && previous) return {...previous,changed:false};
   if (!documents.length) return { ...meta, signature:signature(),
-    summary:photo ? 'Не удалось найти доступную публикацию, которая подтверждает сведения об этом снимке.'
+    summary:direct ? 'Не удалось прочитать страницу или ленту. Проверю снова по расписанию.'
+      : photo ? 'Не удалось найти доступную публикацию, которая подтверждает сведения об этом снимке.'
       : 'Поиск не дал доступных первоисточников. Вывод отложен.',
     claims:[], gaps:[photo ? 'Поможет ссылка на публикацию или исходный файл с подписью.' :
       'Проверьте формулировку или пришлите ссылку.'], changed:false };
-  const context = { query, question, day, visual:photo, documents };
+  const context = { query, question, day, visual:photo, documents,similar:compareDocuments(documents) };
   const reviews = {};
   if (deep) {
     // Each reader sees the same first pass. Their independent challenges
@@ -106,9 +122,13 @@ export async function research({ query, visual, kind, prior, previous, ds, signa
       return value.followUp;
     });
     await gather(phrases(followUps).slice(0,9-queries.length),true);
+    if(first.documents.length!==documents.length) context.similar=compareDocuments(documents);
   }
+  trace.sources=documents.map(d=>({title:d.title,via:d.via||'Веб-поиск',url:d.url,from:d.from,truncated:d.truncated}));
+  trace.similar=context.similar;
   const args = { ...context, reviews, previous:previous && { summary:previous.summary, claims:previous.claims }, prior,
-    goal:kind === 'challenge' ? 'Проверь сильнейшие возражения к предыдущему отчёту' : query };
+    goal:direct ? 'Составь краткую сводку по материалам страницы или ленты. При повторной проверке выдели существенные новые факты.' :
+      kind === 'challenge' ? 'Проверь сильнейшие возражения к предыдущему отчёту' : query };
   let report;
   for (const step of ['verdict','repair']) {
     const raw = await ask(step, finalPrompt + (photo ? photoPrompt : '') +
@@ -121,6 +141,8 @@ export async function research({ query, visual, kind, prior, previous, ds, signa
   const fingerprints = report.claims.map(c => sha(c.quote.toLowerCase()));
   const novel = fingerprints.some(key => !known.has(key));
   const changed = !!previous && novel && (!previous.claims.length || (report.changed && !!report.delta));
+  signal.throwIfAborted();
+  archive?.(documents);
   return { ...meta, ...report, signature:signature(), reviews, changed, delta:changed ? report.delta : '',
     seen:[...new Set([...known, ...fingerprints])] };
 }
@@ -130,14 +152,29 @@ export function evidenceIndex(claims) {
   const citations = new Map();
   const findings = [];
   for (const c of claims) {
-    const url = canonical(c.url);
+    const upload=c.upload && /^attachment:[0-9a-f]{64}$/.test(c.url);
+    const url = upload ? c.url : canonical(c.url);
     if (!url) continue;
     if (!citations.has(url)) citations.set(url, {
-      number:citations.size + 1, label:c.title + (c.date ? ' · ' + c.date.slice(0,10) : '')
+      number:citations.size + 1, upload, label:[c.title,c.author,c.date?.slice(0,10),!upload&&c.via].filter(Boolean).join(' · ')
     });
-    findings.push({ number:citations.get(url).number, claim:c.claim, quote:c.quote, digest:c.digest });
+    findings.push({ number:citations.get(url).number, claim:c.claim, quote:c.quote, digest:c.digest,upload });
   }
   return { findings, citations };
+}
+
+export function discoveryNotes(trace) {
+  if(!trace?.sources) return [];
+  const notes=['Текстов изучено — '+trace.sources.length+'. Точных повторов исключено — '+trace.duplicates+'.'];
+  if(trace.unavailable) notes.push('Дополнительный обход сайтов был недоступен.');
+  if(trace.sources.some(d=>d.truncated)) notes.push('Часть длинных материалов прочитана выборочно.');
+  const label=i=>trace.sources[i-1]?.title;
+  for(const [a,b] of trace.similar) notes.push('Возможная перепечатка · '+label(a)+' / '+label(b));
+  for(const doc of trace.sources) {
+    if(doc.from) notes.push(doc.via+' · '+doc.from+' → '+doc.url);
+    else if(doc.via!=='Веб-поиск') notes.push(doc.via+' · '+doc.title);
+  }
+  return notes;
 }
 
 export function formatReport(result, full = false, { inline = false } = {}) {
@@ -152,19 +189,20 @@ export function formatReport(result, full = false, { inline = false } = {}) {
     lines.push('[' + c.number + '] ' + c.claim);
     if (full) {
       lines.push('«' + c.quote + '»');
-      if (!inline) lines.push('SHA-256 нормализованного текста · ' + c.digest);
+      if (!inline && !c.upload) lines.push('SHA-256 нормализованного текста · ' + c.digest);
       lines.push('');
     }
   }
   if (citations.size) lines.push('', 'Источники');
-  for (const [url, source] of citations) lines.push('[' + source.number + '] ' + source.label, url);
+  for (const [url, source] of citations) lines.push('[' + source.number + '] ' + source.label,
+    source.upload?'SHA-256 файла · '+url.slice(11):url);
   if (result.gaps.length) lines.push('', 'Открытые вопросы', ...result.gaps.map(gap => '• ' + gap));
   if (full) {
     if (visual?.matches.length) {
       lines.push('', 'Страницы для визуальной сверки', 'Сходство само по себе не подтверждает авторство.');
       for (const {title,url} of visual.matches) lines.push(title,url);
     }
-    lines.push('', 'Поиск · ' + result.date, ...result.queries);
+    lines.push('', 'Поиск · ' + result.date, ...result.queries,...discoveryNotes(result.discovery));
     for (const [role,title] of [['researcher','Анализ'],['skeptic','Критика'],['method','Методология']]) {
       if (result.reviews?.[role]) lines.push('', title, ...result.reviews[role]);
     }

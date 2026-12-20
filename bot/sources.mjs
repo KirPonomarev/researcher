@@ -72,11 +72,42 @@ function candidate(row, hints, limit) {
   if (!url) return;
   const content = clean(row.content);
   return { url, title:prose(row.title).slice(0,300), date:clean(row.date).slice(0,32),
+    via:prose(row.via).slice(0,64),author:prose(row.author).slice(0,100),from:canonical(row.from),
+    truncated:!!row.truncated || content.length>limit,
     ...(content.length >= 12 ? { text:excerpts(content,hints,limit),digest:sha(content) } : {}) };
 }
 
-export function collection({ query, question, visual, kind, ds, memo, signal }) {
+export function pdfDocument(file,query) {
+  if(!file?.content) return;
+  return {id:1,title:'Присланный документ · '+file.via,upload:true,url:'attachment:'+file.digest,
+    digest:file.digest,via:file.via,text:excerpts(clean(file.content),query,9000),truncated:file.truncated||file.content.length>9000};
+}
+
+function shingles(content) {
+  const tokens=content.toLowerCase().match(/[\p{L}\d]+/gu)??[];
+  const result=new Set();
+  for(let i=4;i<tokens.length;i+=1) result.add(tokens.slice(i-4,i+1).join(' '));
+  return result;
+}
+
+export function compareDocuments(docs) {
+  const sets=docs.map(d=>shingles(d.text));
+  return docs.flatMap((doc,i)=>{
+    if(sets[i].size<35) return [];
+    for(let j=0;j<i;j++) {
+      if(sets[j].size<35) continue;
+      let same=0;
+      for(const token of sets[i]) if(sets[j].has(token)) same++;
+      if(same / Math.max(sets[j].size,sets[i].size)>=0.78) return [[docs[j].id,doc.id]];
+    }
+    return [];
+  });
+}
+
+export function collection({ query, question, visual, kind, ds, memo, signal, collector, academic, attachment, direct }) {
   const documents = [], queries = [];
+  const trace={duplicates:0,unavailable:false};
+  if(attachment) documents.push(attachment);
   const domains = new Set(), digests = new Set(), urls = new Set();
   const deep = ['deep','challenge'].includes(kind);
   const count = kind === 'watch' ? 8 : 12;
@@ -99,7 +130,7 @@ export function collection({ query, question, visual, kind, ds, memo, signal }) 
     for (const phrase of phrases) {
       if (queries.some(q => q.toLowerCase() === phrase.toLowerCase())) continue;
       queries.push(phrase);
-      const rows = await memo('results/' + sha(phrase), async () =>
+      const rows = await memo('web-v2/' + sha(phrase), async () =>
         (await ds.search(phrase,signal,count)).slice(0,count)
           .map(row => candidate(row,question + ' ' + phrase,limit)).filter(Boolean));
       lists.push(rows);
@@ -118,12 +149,31 @@ export function collection({ query, question, visual, kind, ds, memo, signal }) 
       }
     }
     repeats.forEach(add);
+    if (collector && !further && (deep || kind==='watch' || links.size && /https?:\/\//i.test(query))) {
+      const urls=[...links.keys()].filter(url=>!urlsWithSecrets(url)).slice(0,4);
+      const results=await memo('catalogues-v1',async ()=>{
+        try {
+          const hints=[question,...phrases].join(' ').slice(0,2500);
+          const found=await collector.harvest({urls,hints,watch:kind==='watch',
+            academic:deep && academic,archive:/архив|первоисточник|удал[её]н|wayback|original publication/i.test(query)},signal);
+          return found.map(r=>candidate(r,hints,limit)).filter(r=>r?.text);
+        } catch { signal.throwIfAborted(); return null; }
+      });
+      if(!results) trace.unavailable=true;
+      if(results?.length) {
+        const search=new Map(links);
+        links.clear();
+        for(const row of results) add(row);
+        for(const row of search.values()) add(row);
+      }
+    }
     const maxDocs = further ? 32 : deep ? 24 : 18;
     for (const [url, row] of links) {
       signal?.throwIfAborted();
       if (documents.length >= maxDocs) break;
       let page = row;
       if (!page.text) {
+        if(direct) continue;
         if (fetches >= (further ? 18 : 14)) continue;
         fetches++;
         page = await memo('page/' + sha(url), async () => {
@@ -136,12 +186,17 @@ export function collection({ query, question, visual, kind, ds, memo, signal }) 
           }
         });
       }
-      if (!page?.text || digests.has(page.digest)) continue;
+      if (!page?.text) continue;
+      if (digests.has(page.digest)) { trace.duplicates++; continue; }
       urls.add(url);
       digests.add(page.digest);
       documents.push({ ...page, id:documents.length + 1,
         title:page.title || row.title || new URL(url).hostname, date:page.date || row.date });
     }
   }
-  return { documents, queries, gather };
+  return { documents, queries, gather, trace };
+}
+
+function urlsWithSecrets(url) {
+  return [...new URL(url).searchParams.keys()].some(k=>/token|key|auth|password|signature|session/i.test(k));
 }

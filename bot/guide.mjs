@@ -4,7 +4,9 @@ const intro = `Ресерчер
 
 Задайте вопрос текстом или голосом. Я найду источники, проверю факты и пришлю краткую сводку.
 
-Для поиска по фото напишите вопрос в подписи или ответьте на снимок. Текст, голос и фото обрабатывает DeepSeek. Не присылайте конфиденциальные данные.
+Добавьте вопрос в подпись к фото или PDF. Текст, голос, снимки и фрагменты документов обрабатывает DeepSeek. Не присылайте конфиденциальные данные.
+
+/archive слова — найти материалы в своём архиве.
 
 Любой ответ можно углубить — изучить тему подробнее, или оспорить — найти аргументы против.
 
@@ -41,14 +43,14 @@ export const actions = {
 export function progress(number, spec) {
   const heading = 'Запрос № ' + number;
   const timing = spec.kind === 'watch' ? 'Интервал — ' + spec.interval / 60_000 + ' мин.' : 'Это займёт время.';
-  const action = spec.photo && spec.kind !== 'chat' ? 'Проверяю снимок и ищу публикации.' : actions[spec.kind];
+  const action = spec.photo?.pdf ? 'Читаю PDF.' : spec.photo && spec.kind !== 'chat' ? 'Проверяю снимок и ищу публикации.' : actions[spec.kind];
   return heading + '\n' + action + ' ' + timing;
 }
 
 export function intervalPicker(target = '') {
   const buttons = periods.map(n => ({ text:n + ' мин',callback_data:'period:' + n + target }));
   return {
-    text:'Как часто проверять тему?\n\nПришлю только изменения. Каждая проверка расходует баланс DeepSeek. Остановить наблюдение можно в /watches.',
+    text:'Как часто проверять тему?\n\nПришлю только изменения. Поиск по теме расходует баланс DeepSeek. При слежении за одной ссылкой вызову модель только при изменении материалов. Остановить наблюдение можно в /watches.',
     buttons:[buttons.slice(0,2),buttons.slice(2)]
   };
 }

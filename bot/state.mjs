@@ -32,6 +32,7 @@ export class BotState extends DeskQueue {
   constructor(file, key, clock) {
     super(database(file), clock, box(key));
     this.db.exec(`CREATE TABLE IF NOT EXISTS cells(name TEXT PRIMARY KEY, payload TEXT NOT NULL, updated INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS library(k TEXT PRIMARY KEY, at INTEGER NOT NULL, payload TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS reports(job TEXT REFERENCES jobs(id), cursor INTEGER, body TEXT NOT NULL,
         PRIMARY KEY(job,cursor));`);
     // Both create() and follow() insert jobs. Allocate within that same write,
@@ -142,6 +143,7 @@ export class BotState extends DeskQueue {
   }
   erase() {
     this.db.transaction(() => {
+      this.db.exec("DELETE FROM library; DELETE FROM cells WHERE name='library-salt'");
       for (const table of ['inbox','outbox','events','reports','jobs']) this.db.exec('DELETE FROM ' + table);
       this.db.exec("DELETE FROM cells WHERE name GLOB 'step/*' OR name GLOB 'reply/*'");
     });
@@ -152,6 +154,7 @@ export class BotState extends DeskQueue {
   prune() {
     this.db.transaction(() => {
       const cutoff = this.clock() - 30 * 86400_000;
+      this.write('DELETE FROM library WHERE at<?',cutoff);
       this.write("DELETE FROM cells WHERE (name GLOB 'reply/*' OR name GLOB 'step/*') AND updated<?", cutoff);
       const expired = this.db.selectObjects(`SELECT id FROM jobs WHERE state IN ('cancelled','done','failed')
         AND due<? AND NOT EXISTS (SELECT 1 FROM events WHERE job=jobs.id AND at>=?)`, [cutoff, cutoff]);

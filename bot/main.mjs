@@ -8,6 +8,7 @@ import { telegram, deepseek, ServiceError } from './transport.mjs';
 import { Editor } from './editor.mjs';
 import { run } from './poll.mjs';
 import { Portfolio } from './portfolio.mjs';
+import { roomForCache } from './archive.mjs';
 
 process.umask(0o077);
 const root = join(homedir(), 'researcher-bot');
@@ -64,7 +65,10 @@ async function main() {
     const tg = telegram(cfg.token);
     const me = await tg.me();
     if (me.id !== cfg.bot || (await tg.webhook()).url) fail('Неверный бот или активный webhook.');
-    const editor = new Editor({ state, tg, ds:deepseek(cfg.key), pairingHash:cfg.pairingHash,
+    const collector = statSync(new URL('../collector/guard',import.meta.url),{throwIfNoEntry:false})
+      ? (await import('../collector/client.mjs')).collector : undefined;
+    const editor = new Editor({ state, tg, ds:deepseek(cfg.key), collector,
+      canCache:()=>roomForCache(join(root,'state')), pairingHash:cfg.pairingHash,
       channel:cfg.channel, ffmpeg:join(root,'bin/ffmpeg') });
     const portfolio = new Portfolio({ editor, directory:join(root,'state/guests'), username:me.username,
       guestTelegram:signal => telegram(cfg.token,fetch,signal) });

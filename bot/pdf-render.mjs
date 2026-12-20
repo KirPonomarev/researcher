@@ -3,7 +3,7 @@
 // are text, except for http(s) links accepted by the shared citation index.
 import pdfMake from 'pdfmake/build/pdfmake.min.js';
 import fonts from 'pdfmake/build/vfs_fonts.js';
-import { evidenceIndex } from './research.mjs';
+import { evidenceIndex, discoveryNotes } from './research.mjs';
 import { photoStatus } from './photos.mjs';
 import { visualLeads } from './sources.mjs';
 
@@ -69,6 +69,10 @@ function document(report) {
     heading('Источники');
     for (const [url,source] of citations) {
       const label = clean(source.label);
+      if(source.upload) {
+        content.push(text('['+source.number+'] '+label),text('SHA-256 файла · '+url.slice(11),small));
+        continue;
+      }
       const address = url.length <= 82 ? url : new URL(url).hostname + '  /  Открыть публикацию';
       content.push(compact([
         { text:[number(source.number),label],bold:true,fontSize:10.4 },
@@ -84,6 +88,7 @@ function document(report) {
     }
   }
   notes('Поисковые запросы',report.queries);
+  notes('Как собраны материалы',discoveryNotes(report.discovery));
   return {
     info:{title:'Ресерчер',author:'Ресерчер'}, pageSize:'A4',pageMargins:[46,76,46,63],
     defaultStyle:{font:'Roboto',fontSize:10.8,lineHeight:1.22,color:ink},

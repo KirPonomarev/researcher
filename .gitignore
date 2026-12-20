@@ -5,6 +5,7 @@ playwright-report/
 test-results/
 
 .researcher/
+/collector/guard
 .env
 .env.*
 credentials.json

@@ -27,10 +27,10 @@ export class Portfolio {
 
   async syncMenu() {
     const owner = this.state.get('owner');
-    if (!owner || (this.state.get('portfolio-menu') === owner && this.state.get('menu-reading') === 1)) return;
+    if (!owner || (this.state.get('portfolio-menu') === owner && this.state.get('menu-reading') === 2)) return;
     await this.tg.setCommands(owner,ownerMenu);
     this.state.set('portfolio-menu',owner);
-    this.state.set('menu-reading',1);
+    this.state.set('menu-reading',2);
   }
   setEnabled(value) {
     this.visitors.enabled = value;
@@ -154,7 +154,8 @@ export class Portfolio {
       }
       const guest = { deadline:stamp(row.until_ms), allowed,
         record:(job,spec,created) => v.record(row.id,job,spec,created) };
-      const editor = new Editor({ state, tg, ds:this.editor.ds, ffmpeg:this.editor.ffmpeg, guest });
+      const editor = new Editor({ state, tg, ds:this.editor.ds, collector:this.editor.collector,
+        canCache:this.editor.canCache, ffmpeg:this.editor.ffmpeg, guest });
       const timer = setTimeout(() => this.interrupt(row.id),Math.max(0,row.until_ms-v.now()));
       return { editor, controller, timer, uses:0 };
     } catch (e) { state.db.close(); throw e; }

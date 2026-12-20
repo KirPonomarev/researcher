@@ -111,7 +111,8 @@ test('Привязка владельца только по секрету, чу
   await bot.accept(message('/start ' + code, 2, { chat:{ id:123, type:'group' } }));
   assert.equal(sent.length,0);
   await bot.accept(message('/start ' + code));
-  assert.equal(bot.tg.menu.length,10);
+  assert.equal(bot.tg.menu.length,11);
+  assert.ok(bot.tg.menu.some(item=>item.command==='archive'));
   await bot.accept(message('/search BILL',3,{ chat:{ id:234,type:'private' },from:{ id:234 } }));
   assert.equal(bot.state.get('owner'),123);
   assert.equal(sent.length,1);
@@ -886,4 +887,77 @@ test('Отмена загрузки снимка не оставляет зад�
   assert.equal(inspected,false);
   assert.equal(calls.length,0);
   assert.equal(bot.state.recent()[0].state,'cancelled');
+});
+
+test('Прямая подписка читает ленту даже без изменений, но не повторяет платный запрос',async t=>{
+  const {bot,advance,calls,sent,page}=fixture(t);
+  const url='https://example.net/feed.xml';
+  let reads=0;
+  bot.ds.search=bot.ds.page=async()=>{ throw Error('unexpected search'); };
+  bot.collector={harvest:async options=>{
+    assert.deepEqual(options.urls,[url]);
+    assert.ok(options.watch);
+    reads++;
+    return [{url,title:'Культура',content:page.content,via:'RSS / Atom'}];
+  }};
+  await bot.accept(message('/watch 5 '+url));
+  await bot.work();
+  await bot.deliver();
+  assert.equal(calls.length,1);
+  assert.match(sent.at(-1).body,/Предварительная/);
+  const first=sent.length;
+  advance(300001);
+  await bot.work();
+  await bot.deliver();
+  assert.equal(reads,2);
+  assert.equal(calls.length,1);
+  assert.equal(sent.length,first);
+  page.content=updated;
+  advance(300001);
+  await bot.work();
+  await bot.deliver();
+  assert.equal(calls.length,2);
+  assert.equal(sent.length,first+1);
+});
+
+test('Архив содержит только зашифрованные фрагменты, переживает рестарт и очищается по /forget',async t=>{
+  const {bot,sent,calls,restart}=fixture(t);
+  await bot.accept(message('Выставка'));
+  await bot.work();
+  const rows=bot.state.db.selectObjects('SELECT * FROM library');
+  assert.equal(rows.length,1);
+  assert.ok(!JSON.stringify(rows).includes('выставочный'));
+  const billed=calls.length;
+  const next=restart();
+  await next.accept(message('/archive выставоч',2));
+  assert.match(sent.at(-1).body,/выставочный зал/);
+  assert.equal(billed,calls.length);
+  await next.accept(message('/forget ПОДТВЕРЖДАЮ',3));
+  await next.accept(message('/archive выставоч',4));
+  assert.match(sent.at(-1).body,/совпадений нет/);
+});
+
+test('PDF с подписью проходит сверку цитат, файл исключён из веб-архива', async t=>{
+  const {bot,calls}=fixture(t);
+  bot.ds.search=async()=>[];
+  bot.collector={harvest:async()=>[],extract:async(bytes,op)=>{
+    assert.equal(op,'pdf');
+    return {content:'[стр. 1 · OCR] '+sample,via:'PDF + OCR'};
+  }};
+  await bot.accept(message(undefined,1,{caption:'Проверь отчёт',document:{file_id:'my-doc',mime_type:'application/pdf'}}));
+  await bot.work();
+  const report=bot.state.recent()[0].result;
+  assert.equal(calls.at(-1).input.documents[0].upload,true);
+  assert.ok(report?.claims[0].upload);
+  const txt=formatReport(report,true);
+  assert.match(txt,/SHA-256 файла · [a-f0-9]{64}/);
+  assert.doesNotMatch(txt,/attachment:|my-doc/);
+  assert.equal(bot.state.db.selectObjects('SELECT * FROM library').length,0);
+});
+
+test('Похожие публикации отмечаются, общие короткие фразы не делают тексты копиями',async()=>{
+  const {compareDocuments}=await import('../bot/sources.mjs');
+  const text=Array.from({length:80},(_,i)=>'слово'+i).join(' ');
+  assert.deepEqual(compareDocuments([{id:1,text},{id:2,text:text+' в конце'},
+    {id:3,text:text.slice(0,40)},{id:4,text:text.replaceAll('слово','пример')}]),[[1,2]]);
 });

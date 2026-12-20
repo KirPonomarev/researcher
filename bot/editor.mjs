@@ -4,12 +4,14 @@ import { actions, progress, welcome, welcomeEntities, intervalPicker, periods } 
 import { reading, requestedFile, requestedPage, summary } from './reading.mjs';
 import { splitVoice, ServiceError } from './transport.mjs';
 import { missingPhoto, needPhoto, photoOf } from './photos.mjs';
+import { storeSources, searchArchive } from './archive.mjs';
 
 const prompts = {
   check:'Какое утверждение проверить?',
   search:'Какие материалы найти?',
   research:'Какую гипотезу разобрать?',
   chat:'Что обсудим без веб-поиска?',
+  archive:'Какие слова найти в архиве источников? Ответьте текстом.',
   watch:'За какой темой следить?',
   stop:'Укажите номер задания из /history.'
 };
@@ -17,15 +19,17 @@ export const menu = Object.entries({
   check:'Проверить факт', search:'Найти первоисточники', research:'Разобрать гипотезу и возражения',
   chat:'Задать вопрос без веб-поиска', watch:'Выбрать интервал наблюдения',
   watches:'Показать активные темы', history:'Открыть последние отчёты', stop:'Остановить задачу по номеру',
+  archive:'Поиск по сохранённым источникам',
   help:'Как пользоваться ботом', forget:'Запросить удаление истории'
 }).map(([command,description]) => ({ command, description }));
 const help = [
   'Ресерчер',
-  'Напишите вопрос или отправьте голосовое. Для проверки фото добавьте вопрос в подпись или ответьте на снимок. Подойдут JPEG, PNG, GIF и WebP до 20 МБ.',
+  'Напишите вопрос или отправьте голосовое. Добавьте вопрос в подпись к фото или PDF до 20 МБ. Для мониторинга ленты укажите /watch 15 и ссылку на RSS или Atom.',
+  '/archive слова — поиск по сохранённым источникам без вызова модели',
   '/check — проверить утверждение\n/search — найти материалы\n/research — углублённый разбор\n/chat — диалог без поиска',
   '/watch — выбрать интервал наблюдения\n/watches — активные темы\n/history — последние задания\n/stop номер — остановить\n/forget — удалить историю и остановить задачи',
   '«Полный отчёт» открывает текст и кнопки скачивания PDF и TXT. Ответьте на сводку текстом или голосом «Пришли PDF», «Покажи подробнее», «Дальше» или «Сверни».',
-  'Для продолжения ответьте на сводку. Текст, аудио и фото отправляются в DeepSeek. Не передавайте конфиденциальные данные.'
+  'Текст, аудио, фото и фрагменты PDF обрабатывает DeepSeek. Публичные поисковые термины могут отправляться в научные каталоги. Не передавайте конфиденциальные данные.'
 ].join('\n\n');
 const button = (text, callback_data) => ({ text, callback_data });
 const context = report => report && ({ question:report.question, summary:report.summary, claims:report.claims });
@@ -33,8 +37,8 @@ const messageKey = (room, message) => 'reply/' + sha(room + '/' + message);
 const link = (id, version) => id + ':' + version;
 const renderPdf = async report => (await import('./pdf.mjs')).reportPdf(report);
 export class Editor {
-  constructor({ state, tg, ds, pairingHash, channel, ffmpeg, guest, pdf = renderPdf }) {
-    Object.assign(this, { state, tg, ds, pairingHash, channel, ffmpeg, guest, pdf });
+  constructor({ state, tg, ds, pairingHash, channel, ffmpeg, guest, pdf = renderPdf,collector,canCache=()=>true }) {
+    Object.assign(this, { state, tg, ds, pairingHash, channel, ffmpeg, guest, pdf,collector,canCache });
   }
 
   greet(owner) {
@@ -179,11 +183,12 @@ export class Editor {
       if (action === 'txt' || action === 'pdf') return this.sendFile(mid,ref,action);
       const prior = s.report(id,version);
       if (!prior) return send('Эта версия отчёта недоступна.');
+      const original=prior.request || prior.question;
       if (action === 'watch' || period) {
         const existing = s.db.selectObjects("SELECT * FROM jobs WHERE priority=0 AND state IN ('ready','running')")
           .some(row => {
             const spec = s.parseJob(row).spec;
-            return spec.query === prior.question && spec.photo?.file === job.spec.photo?.file;
+            return spec.query === original && spec.photo?.file === job.spec.photo?.file;
           });
         if (existing) return send('За этой темой уже ведётся наблюдение. См. /watches.');
         if (!period) {
@@ -191,14 +196,14 @@ export class Editor {
           picker.buttons.push([button('К сводке','read:' + link(id,version) + ':0')]);
           return this.tg.edit(owner,mid,picker.text,picker.buttons);
         }
-        await this.enqueue(key,{ kind:'watch', query:prior.question, minutes:Number(period[1]), photo:job.spec.photo },prior);
+        await this.enqueue(key,{ kind:'watch', query:original, minutes:Number(period[1]), photo:job.spec.photo },prior);
         return this.show(mid,ref,0);
       }
-      return this.enqueue(key, { kind:action, query:prior.question, prior:context(prior), photo:job.spec.photo });
+      return this.enqueue(key, { kind:action, query:original, prior:context(prior), photo:job.spec.photo });
     }
     const attached = photoOf(message);
     if (message.document && !attached) {
-      if (personal) return send('Для проверки снимка пришлите JPEG, PNG, GIF или WebP до 20 МБ.');
+      if (personal) return send('Пришлите PDF, JPEG, PNG, GIF или WebP до 20 МБ.');
       return;
     }
     const input = attached ? message.caption?.trim() ?? '' : text;
@@ -209,20 +214,22 @@ export class Editor {
     let query = (parts ? parts[2] ?? '' : input).trim();
     if (fromChannel && !['check','research','search'].includes(cmd)) return;
     if (attached && cmd && !['chat','search','research','check','watch'].includes(cmd)) return send(help);
-    if (!parts && prev?.until && s.clock() > prev.until) return send(prev.photo || prev.photoQuery
-      ? 'Пришлите снимок с вопросом ещё раз.' : 'Выберите команду в меню ещё раз.');
+    if (!parts && prev?.until && s.clock() > prev.until) return send(prev.photo?.pdf
+      ? 'Пришлите PDF с вопросом ещё раз.' : prev.photo || prev.photoQuery
+        ? 'Пришлите снимок с вопросом ещё раз.' : 'Выберите команду в меню ещё раз.');
     const replied = message.reply_to_message;
     const inChat = personal && replied && replied.chat?.id === owner && replied.from?.id === owner;
     const pending = personal && s.get('reply/pending-photo');
     let photo = attached ?? (inChat ? photoOf(replied) : undefined);
     if (!photo && prev?.photo && s.clock() <= prev.until) photo = prev.photo;
     if (!photo && prev?.id && !parts) photo = s.job(prev.id)?.spec.photo;
-    if (!photo && !reply && pending?.until > s.clock() && missingPhoto(query)) photo = pending.photo;
+    if (!photo && !reply && pending?.until > s.clock() && !pending.photo.pdf && missingPhoto(query)) photo = pending.photo;
     if (photo?.error) return send(photo.error);
-    if (attached && !query && prev?.photoQuery) query = prev.photoQuery;
+    if (attached && !attached.pdf && !query && prev?.photoQuery) query = prev.photoQuery;
     if (photo && !query && !message.voice) {
       if (message.media_group_id || !personal) return;
-      const request = await this.tg.prompt(owner,'Что проверить на фото? Например, «Найди первоисточник». Снимок будет передан в DeepSeek.');
+      const request = await this.tg.prompt(owner,photo.pdf?'Что проверить в этом PDF? Фрагменты документа будут переданы в DeepSeek.':
+        'Что проверить на фото? Например, «Найди первоисточник». Снимок будет передан в DeepSeek.');
       const ref = { photo, prompt:cmd, until:s.clock()+5*60_000 };
       s.set(messageKey(owner,request.message_id),ref);
       s.set('reply/pending-photo',ref);
@@ -241,6 +248,7 @@ export class Editor {
       return this.greet(owner);
     }
     if (cmd === 'help') return send(help + (this.guest ? '\n\nДоступ до ' + this.guest.deadline : ''));
+    if (cmd === 'archive') return send(searchArchive(s,query));
     if (cmd === 'forget') {
       if (query !== 'ПОДТВЕРЖДАЮ') return send('Удалить задания, подписки и отчёты с VPS? Отправьте /forget ПОДТВЕРЖДАЮ. В Telegram сообщения сохранятся.');
       this.active?.controller.abort();
@@ -364,12 +372,28 @@ export class Editor {
       }
       const watch = spec.kind === 'watch';
       // Reuse a watch's visual leads; never repeatedly send a private photo on a timer.
-      const visual = spec.photo && (following?.visual ?? await memo('visual',async () => {
+      const pdf = spec.photo?.pdf && await memo('pdf-document',async ()=>{
+        if(!this.collector) throw new ServiceError('PDF','обработчик недоступен',true);
+        const bytes=await this.tg.download(spec.photo.file,signal);
+        const result=await this.collector.extract(bytes,'pdf',signal).catch(()=>null);
+        if(!result?.content) throw new ServiceError('PDF','текст недоступен, проверьте файл',true);
+        return {...result,digest:sha(bytes)};
+      });
+      const visual = spec.photo && !spec.photo.pdf && (following?.visual ?? await memo('visual',async () => {
         const bytes = await this.tg.download(spec.photo.file,signal);
         signal.throwIfAborted();
-        return this.ds.inspect(query,bytes,signal,spec.kind !== 'chat');
+        const [view,ocr]=await Promise.all([this.ds.inspect(query,bytes,signal,spec.kind !== 'chat'),
+          this.collector?.extract(bytes,'image',signal).catch(()=>null)]);
+        if(ocr?.content) view.text='OCR (проверить) · '+ocr.content.slice(0,700)+'\n'+view.text;
+        return view;
       }));
       const report = await research({ query, visual, kind:spec.kind, prior:spec.prior, previous:job.result, ds:this.ds,
+        pdf,collector:this.collector,archive:docs=>{
+          if(!signal.aborted && this.state.owns('jobs',job) && this.canCache()) {
+            try { storeSources(this.state,docs,this.guest?80:350); }
+            catch { console.warn('Архив источников временно недоступен'); }
+          }
+        },
         signal, memo, day:new Date(this.state.clock()).toISOString().slice(0,10) });
       if (this.guest && !this.guest.allowed()) controller.abort();
       signal.throwIfAborted();

@@ -372,3 +372,18 @@ test('Фото и подпись гостя остаются в его чате,
   await f.work();
   assert.equal(inspections,1);
 });
+
+test('Сохранённые источники одного гостя недоступны второму гостю и владельцу',async t=>{
+  const f=fixture(t);
+  await f.join(guest);
+  await f.join(other);
+  await f.command(guest,'Когда открытие?');
+  await f.work();
+  await f.deliver();
+  await f.command(guest,'/archive музей');
+  assert.match(f.sent.at(-1).body,/откроется первого июля/);
+  for(const id of [owner,other]) {
+    await f.command(id,'/archive музей');
+    assert.match(f.sent.at(-1).body,/совпадений нет/);
+  }
+});

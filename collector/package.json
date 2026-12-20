@@ -1,0 +1,20 @@
+{
+  "name": "researcher-collector",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test verify.mjs" },
+  "dependencies": {
+    "@crawlee/cheerio": "4.0.2",
+    "@mozilla/readability": "0.6.0",
+    "@napi-rs/canvas": "^1.2.1",
+    "@tesseract.js-data/eng": "1.0.0",
+    "@tesseract.js-data/rus": "1.0.0",
+    "ipaddr.js": "^2.2.0",
+    "jsdom": "31.3.0",
+    "pdfjs-dist": "6.5.438",
+    "playwright": "1.66.1",
+    "robots-parser": "^3.0.1",
+    "rss-parser": "3.13.0",
+    "tesseract.js": "7.0.0"
+  }
+}

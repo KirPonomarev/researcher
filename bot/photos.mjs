@@ -1,11 +1,15 @@
 // Only Telegram file IDs go into the encrypted job. Never persist the binary
-// or a Telegram download URL, and never load a user-provided URL on the VPS.
+// or a Telegram download URL. Attachments are retrieved only via Telegram.
 export function photoOf(message) {
   const sizes = message?.photo;
   const file = Array.isArray(sizes) && sizes.length
     ? sizes.reduce((a,b) => a.width * a.height > b.width * b.height ? a : b)
     : message?.document;
   if (!file) return;
+  if(file===message.document && (file.mime_type==='application/pdf' || /\.pdf$/i.test(file.file_name))) {
+    if(!file.file_id || file.file_size>20*1024*1024) return {error:'Пришлите PDF до 20 МБ.'};
+    return {file:file.file_id,pdf:true};
+  }
   if (file === message.document && !/^image\/(?:jpeg|png|gif|webp)$/i.test(file.mime_type)
     && !/\.(?:jpe?g|png|gif|webp)$/i.test(file.file_name)) return;
   if (file.file_size > 20 * 1024 * 1024) return { error:'Фото больше 20 МБ. Пришлите уменьшенную копию.' };
