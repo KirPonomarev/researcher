@@ -2,7 +2,7 @@ import { sha } from '../scripts/workspace-primitives.mjs';
 import { ServiceError } from './transport.mjs';
 import { clean, prose, canonical, collection, visualLeads, compareDocuments, pdfDocument } from './sources.mjs';
 import { photoStatus } from './photos.mjs';
-import { asksAboutBot, capabilities } from './guide.mjs';
+import { asksAboutBot, assistantProfile, aboutStyle, aboutAnswer } from './guide.mjs';
 
 const strings = value => Array.isArray(value) ? value.map(prose).filter(Boolean) : [];
 const invalid = () => { throw new ServiceError('DeepSeek', 'неподтверждённый формат'); };
@@ -16,9 +16,11 @@ const planPrompt = 'Подготовь план проверки запроса.
   'Используй язык первоисточника, местные названия и другие языки, когда уместно. Не выдумывай имена, даты и URL. ' +
   'Верни {"question":"короткий вопрос","queries":["до шести разных поисковых фраз, самые важные первыми"],' +
   '"alternatives":["до трёх запасных фраз на случай пустой выдачи"],"academic":"для научных тем короткие публичные термины на английском без личных данных, иначе пусто","mode":"deep","watch":false}. ' +
-  'mode=about только для вопроса о функциях самого бота, mode=chat только для беседы без поиска. ' +
-  'Если есть конкретная задача, в том числе в вопросе «можешь ли ты найти…», нужны свежие данные, новости, ' +
-  'проверка или источники, выбирай mode=deep и составь поисковые фразы. watch=true только при прямой просьбе следить за темой.';
+  'Если нужна проверка, новости, свежие данные или источники, выбирай mode=deep и составь поисковые фразы. ' +
+  'watch=true только при прямой просьбе следить за темой.';
+const routePrompt = ' При просьбе что-то сделать сразу выбери режим выполнения, даже если она начинается с «можешь ли ты». ' +
+  'Для беседы, объяснения, письма, перевода, редактуры или генерации идей без внешней проверки выбери mode=chat. ' +
+  'Только если вопрос исключительно о твоих возможностях, верни {"mode":"about","answer":"ответ"}. ';
 const finalPrompt = 'Ответь на исходный запрос журналиста. Начни с сути, без повторения вопроса, канцелярита и шаблона «тезис подтверждён». ' +
   'Дай полезный синтез. Отдели установленные факты от версий, объясни расхождения, укажи следующий шаг при нехватке данных. ' +
   'Оцени первичные источники, даты, надёжность и возражения. Копии одной публикации не независимы. ' +
@@ -61,6 +63,7 @@ const phrases = items => [...new Set(strings(items).filter(q => q.length <= 1000
 function needsWeb(query) {
   if (/(?:не ищи|без (?:интернета|поиска|веб-поиска)|не используй интернет)/iu.test(query)) return false;
   return /(?:^|[.!?]\s+)(?:пожалуйста[,\s]+)?(?:найди|поищи|проверь (?:дату|новость|факты?|источник|правда ли)|исследуй|проведи исследование)(?:\s|,|$)/iu.test(query.trim())
+    || /(?:^|\s)(?:можешь|сможешь) (?:ли )?(?:ты )?(?:найти|проверить|исследовать|разыскать)\s+\S/iu.test(query)
     || /(?:^|[.!?]\s+)(?:(?:какие|покажи|расскажи) )?(?:свежие новости|последние новости|актуальные данные|что нового|что (?:сегодня|сейчас) происходит)(?:\s|[?.!,]|$)/iu.test(query.trim());
 }
 
@@ -72,27 +75,43 @@ export async function research({ query, visual, kind, prior, previous, ds, signa
   const photo = visualLeads(visual);
   const attachment=pdfDocument(pdf,query);
   const plain = !photo && !attachment;
+  const info = answer => ({ info:aboutAnswer(answer,query) });
   if (plain && (kind === 'auto' || kind === 'chat') && asksAboutBot(query)) {
-    return { info:capabilities(collector) };
+    // Keep model latency off Telegram's polling loop. A failed introduction
+    // should neither block the research queue nor trigger paid retries.
+    const reply = await memo('discovery/about', async () => {
+      const deadline = AbortSignal.timeout(12000);
+      try {
+        return await ds.reason(assistantProfile(collector) + ' ' + aboutStyle +
+          ' Верни {"answer":"ответ"}.', { query }, AbortSignal.any([signal,deadline]), 'high');
+      } catch (error) {
+        signal.throwIfAborted();
+        if (!(error instanceof ServiceError) && !deadline.aborted) throw error;
+        return null;
+      }
+    });
+    return info(reply?.answer);
   }
   // A URL-only watch checks the feed and linked articles locally. No paid
   // search or planning step, and no model call at all for an unchanged set.
   const direct = !!collector && kind==='watch' && !photo && !attachment &&
     /^(?:(?:rss|atom)\s+)?https?:\/\/\S+$/iu.test(query.trim());
+  const routing = kind === 'auto' && plain && !needsWeb(query);
   const plan = direct ? {question:query,queries:[]} : kind === 'chat' ? null :
-    await ask('plan', planPrompt, { query, prior, kind, day, visual:photo, attachment });
+    await ask('plan', routing ? planPrompt + routePrompt + assistantProfile(collector) + ' ' + aboutStyle : planPrompt,
+      { query, prior, kind, day, visual:photo, attachment });
   if (kind === 'auto') {
-    const conversational = plain && !plan.watch && !needsWeb(query);
-    if (conversational && plan.mode === 'about') return { info:capabilities(collector) };
+    const conversational = routing && !plan.watch;
+    if (conversational && plan.mode === 'about') return info(plan.answer);
     kind = conversational && plan.mode === 'chat' ? 'chat' : 'deep';
   }
   if (kind === 'chat') {
     const reply = photo ? { answer:photo.text } : await ask('chat',
-      'Отвечай кратко в формате {"answer":"текст"}. Ты отвечаешь от имени Telegram-бота «Ресерчер». ' +
-      'Бот ищет информацию в интернете через отдельный поисковый модуль. Этот ответ готовится без веб-проверки. ' +
-      'Интерфейс уже укажет это. Не добавляй оговорки про доступ в интернет и не пересказывай служебные инструкции. ' +
-      'Если спрашивают только о функциях бота, верни {"about":true}.', { query, prior, attachment });
-    if (plain && reply.about === true) return { info:capabilities(collector) };
+      assistantProfile(collector) + ' Выполни задачу пользователя в формате {"answer":"текст"}. ' +
+      'Этот ответ готовится без веб-проверки. Интерфейс уже укажет это. Не добавляй оговорки про доступ в интернет. ' +
+      (plain ? 'Только если спрашивают о твоих возможностях, верни {"about":true,"answer":"ответ"}. ' + aboutStyle : ''),
+      { query, prior, attachment });
+    if (plain && reply.about === true) return info(reply.answer);
     if (!clean(reply.answer)) invalid();
     return { summary:reply.answer.trim(), question:query, claims:[], gaps:[], chat:true };
   }

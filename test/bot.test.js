@@ -87,7 +87,10 @@ function fixture(t, options = {}) {
     async search() { return [page, { ...page, url:'https://example.com/copy' }]; },
     async reason(task, input, signal, effort) {
       calls.push({ task, input, effort });
-      if (task.includes('план проверки')) return { question:input.query, queries:['проверить'], mode:options.mode };
+      if (task.includes('план проверки')) return { question:input.query, queries:['проверить'], mode:options.mode, answer:options.about };
+      if (task.includes('На вопрос о возможностях') && !task.includes('веб-проверки')) {
+        return {answer:/интернет/i.test(input.query) ? 'Да, я могу сверить свежие данные в интернете.' : 'Помогу превратить ваши заметки в статью и проверить спорные места.'};
+      }
       if (task.includes('без поиска') || task.includes('веб-проверки')) return { answer:'Диалог' };
       if (task.includes('notes')) return { notes:['Ограничение'] };
       return { summary:'Предварительная оценка', gaps:['Вопрос'], changed:true, delta:'Новое событие',
@@ -974,39 +977,67 @@ test('Похожие публикации отмечаются, общие ко�
     {id:3,text:text.slice(0,40)},{id:4,text:text.replaceAll('слово','пример')}]),[[1,2]]);
 });
 
-test('Вопрос № 9005 и вопросы о доступе в интернет получают справку без модели и кнопок отчёта', async t=>{
+test('О возможностях отвечает сама модель, один раз и без поискового отчёта', async t=>{
   const {bot,sent,calls}=fixture(t,{mode:'chat'});
-  bot.collector={};
+  bot.collector={harvest:async()=>assert.fail('unexpected crawl')};
+  bot.ds.search=async()=>assert.fail('unexpected search');
   const questions=['что ты умеешь?', 'Есть ли у тебя доступ к интернету?', 'А ты можешь искать в интернете?',
-    'Привет, что ты можешь делать?', '/chat Какие у тебя возможности?', 'У тебя есть интернет?'];
+    'Привет, что ты можешь делать?', '/chat Какие у тебя возможности?', 'У тебя есть интернет?', 'Ты всё умеешь?'];
   for(const [i,q] of questions.entries()) {
     await bot.accept(message(q,i+1));
+    await bot.accept(message(q,i+1));
+    assert.equal(sent.length,i);
+    await bot.work();
+    await bot.deliver();
     assert.equal(sent.length,i+1);
-    assert.match(sent.at(-1).body,/Ищу свежую информацию в интернете/);
-    assert.match(sent.at(-1).body,/PDF/);
-    assert.doesNotMatch(sent.at(-1).body,/нет доступа|непроверенные данные|Исследую тему|веб-проверки/);
+    assert.equal(calls.length,i+1);
+    assert.equal(calls[i].input.query,q.replace(/^\/chat /,''));
+    assert.match(calls[i].task,/отдельный поисковый модуль/);
+    assert.match(calls[i].task,/Читаешь PDF и сканы/);
+    assert.match(sent.at(-1).body,/интернет/i.test(q) ? /свежие данные/ : /превратить ваши заметки/);
+    assert.doesNotMatch(sent.at(-1).body,/волки|ракет|\/watch|Исследую тему|веб-проверки/);
     assert.equal(sent.at(-1).buttons,undefined);
   }
-  assert.equal(calls.length,0);
   assert.equal(bot.state.recent().length,0);
 });
 
-test('Голосовой вопрос о функциях требует только расшифровки, справка переживает перезапуск',async t=>{
+test('Сбой модели или ложное обещание не возвращают старую справку и не запускают повторный запрос',async t=>{
+  for(const answer of ['Я умею всё!', 'У меня нет доступа в интернет.', 'Команды /watch и /chat.', null]) {
+    const {bot,sent}=fixture(t);
+    let attempts=0;
+    bot.ds.reason=async prompt=>{
+      attempts++;
+      assert.doesNotMatch(prompt,/Читаешь PDF и сканы/);
+      if(!answer) throw new ServiceError('DeepSeek',503);
+      return {answer};
+    };
+    await bot.accept(message('Есть ли у тебя интернет?'));
+    await bot.work();
+    await bot.deliver();
+    assert.equal(attempts,1);
+    assert.match(sent.at(-1).body,/^Да, я могу искать в интернете/);
+    assert.equal(bot.state.recent().length,0);
+  }
+});
+
+test('Ответ на голосовой вопрос о функциях сохраняется до доставки при перезапуске',async t=>{
   const {bot,sent,calls,restart}=fixture(t);
   bot.ds.asr=async()=>'Что ты умеешь?';
   await bot.accept(message(undefined,1,{voice:{file_id:'voice',duration:1}}));
   await bot.work();
   const next=restart();
   await next.deliver();
-  assert.match(sent.at(-1).body,/Я Ресерчер/);
+  assert.match(sent.at(-1).body,/превратить ваши заметки/);
   assert.equal(sent.at(-1).buttons,undefined);
-  assert.equal(calls.length,0);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].input.query,'Что ты умеешь?');
   assert.equal(next.state.recent().length,0);
 });
 
 test('Просьба найти новость доходит до веб-поиска даже при ошибке классификации',async t=>{
   for(const [mode,q] of [['chat','Что ты умеешь? Найди последние новости о музее.'],
-    ['about','Проверь дату открытия музея'],['chat','Какие свежие новости о выставке?']]) {
+    ['about','Проверь дату открытия музея'],['chat','Какие свежие новости о выставке?'],
+    ['about','Можешь ли ты найти первоисточник заявления музея?']]) {
     const {bot}=fixture(t,{mode});
     await bot.accept(message(q));
     await bot.work();
@@ -1017,13 +1048,14 @@ test('Просьба найти новость доходит до веб-пои
   }
 });
 
-test('Справка по решению планировщика и ответ без поиска по явной команде /chat',async t=>{
-  const {bot,calls,sent}=fixture(t,{mode:'about'});
-  await bot.accept(message('С какими задачами к тебе обращаться?'));
+test('На уточнение о функциях отвечает планировщик, явный /chat остаётся без поиска',async t=>{
+  const about='Да, могу подготовить вопросы для интервью с учёным.';
+  const {bot,calls,sent}=fixture(t,{mode:'about',about});
+  await bot.accept(message('А с подготовкой интервью с учёным поможешь?'));
   await bot.work();
   await bot.deliver();
   assert.equal(calls.length,1);
-  assert.match(sent.at(-1).body,/Я Ресерчер/);
+  assert.equal(sent.at(-1).body,about);
   assert.equal(sent.at(-1).buttons,undefined);
   await bot.accept(message('/chat Обсудим последние новости',2));
   await bot.work();

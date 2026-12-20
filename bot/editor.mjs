@@ -1,6 +1,6 @@
 import { sha } from '../scripts/workspace-primitives.mjs';
 import { research, formatReport } from './research.mjs';
-import { actions, progress, welcome, welcomeEntities, intervalPicker, periods, asksAboutBot, capabilities } from './guide.mjs';
+import { actions, progress, welcome, welcomeEntities, intervalPicker, periods, asksAboutBot } from './guide.mjs';
 import { reading, requestedFile, requestedPage, summary } from './reading.mjs';
 import { splitVoice, ServiceError } from './transport.mjs';
 import { missingPhoto, needPhoto, photoOf } from './photos.mjs';
@@ -248,9 +248,6 @@ export class Editor {
       return this.greet(owner);
     }
     if (cmd === 'help') return send(help + (this.guest ? '\n\nДоступ до ' + this.guest.deadline : ''));
-    if (personal && !photo && !message.voice && (!cmd || cmd === 'chat') && asksAboutBot(query)) {
-      return send(capabilities(this.collector));
-    }
     if (cmd === 'archive') return send(searchArchive(s,query));
     if (cmd === 'forget') {
       if (query !== 'ПОДТВЕРЖДАЮ') return send('Удалить задания, подписки и отчёты с VPS? Отправьте /forget ПОДТВЕРЖДАЮ. В Telegram сообщения сохранятся.');
@@ -299,6 +296,7 @@ export class Editor {
     else this.state.create(id, spec);
     if (spec.target) return;
     this.guest?.record(id,spec,this.state.clock());
+    if (!spec.photo && !spec.voice && (spec.kind === 'auto' || spec.kind === 'chat') && asksAboutBot(spec.query)) return;
     await this.acknowledge(id,spec);
   }
 

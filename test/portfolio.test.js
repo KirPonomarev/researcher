@@ -389,14 +389,19 @@ test('Сохранённые источники одного гостя недо
   }
 });
 
-test('Справка отражает возможности бота и доступна только после входа',async t=>{
+test('Ответ о возможностях доступен только после входа и доставляется в чат гостя',async t=>{
   const f=fixture(t);
+  let count=0;
+  f.ds.reason=async()=>{ count++; return {answer:'Проверю цитату и помогу найти её автора.'}; };
   await f.command(guest,'Что ты умеешь?');
   assert.equal(f.sent.length,0);
+  assert.equal(count,0);
   await f.join(guest);
   await f.command(guest,'Что ты умеешь?');
-  assert.match(f.sent.at(-1).body,/Ищу свежую информацию в интернете/);
+  await f.work();
+  await f.deliver();
+  assert.equal(f.sent.at(-1).body,'Проверю цитату и помогу найти её автора.');
   assert.equal(f.sent.at(-1).to,guest);
   assert.equal(f.sent.at(-1).buttons,undefined);
-  assert.equal(f.calls.length,0);
+  assert.equal(count,1);
 });
